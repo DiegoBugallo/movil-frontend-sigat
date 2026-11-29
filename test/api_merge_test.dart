@@ -8,6 +8,7 @@ import 'package:vigilancia_durazno/data/app_services.dart';
 import 'package:vigilancia_durazno/data/local/offline_database.dart';
 import 'package:vigilancia_durazno/data/local/pending_store.dart';
 import 'package:vigilancia_durazno/data/models/reading.dart';
+import 'package:vigilancia_durazno/data/repositories/field_repositories.dart';
 import 'package:vigilancia_durazno/features/sync/sync_controller.dart';
 import 'package:vigilancia_durazno/features/sync/sync_screen.dart';
 
@@ -268,5 +269,55 @@ void main() {
     expect(backend.operacionesRecibidas.map((op) => op['entidad']), ['visita']);
     expect((await AppServices.readings.readingsForLot('10')).map((r) => r.id),
         unorderedEquals(['con-especie', 'sin-visita']));
+  });
+
+  // ------------------------- resultado de lote informado sin conexión
+
+  const syncLote = '4869b290-ac63-4d8c-aaf6-b62ddcc99b97';
+
+  test('el resultado informado sin conexión se envía como planificacion_lote',
+      () async {
+    await AppServices.plannings.queueLotResult(
+      'plan-1',
+      loteId: '12',
+      syncId: syncLote,
+      executed: true,
+    );
+    await AppServices.sync.push();
+
+    final op = backend.operacionesRecibidas.last;
+    expect(op['entidad'], 'planificacion_lote');
+    expect(op['registro_id'], syncLote);
+    expect(op['linaje'], isNull);
+    expect(op['datos'], {'plal_estado': 'ejecutada', 'plal_observacion': null});
+    expect(await AppServices.sync.getPending(), isEmpty);
+  });
+
+  test('el resultado sin conexión conserva la justificación al reenviarse',
+      () async {
+    await AppServices.plannings.queueLotResult(
+      'plan-1',
+      loteId: '12',
+      syncId: syncLote,
+      executed: false,
+      justification: 'Lluvia toda la mañana',
+    );
+    await AppServices.sync.push();
+
+    expect(backend.operacionesRecibidas.last['datos'], {
+      'plal_estado': 'no_ejecutada',
+      'plal_observacion': 'Lluvia toda la mañana',
+    });
+  });
+
+  test('no ejecutada sin justificación no se encola ni se envía', () async {
+    await expectLater(
+      AppServices.plannings.queueLotResult('plan-1',
+          loteId: '12', syncId: syncLote, executed: false),
+      throwsA(isA<DataException>()),
+    );
+    final pendientes = await AppServices.sync.getPending();
+    expect(pendientes.where((p) => p.label.contains('Actividad')), isEmpty);
+    expect(backend.operacionesRecibidas, isEmpty);
   });
 }

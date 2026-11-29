@@ -57,6 +57,16 @@ abstract class PlanningRepository {
     String? lotId,
   });
 
+  /// Guarda el resultado de un lote para enviarlo cuando haya conexión.
+  /// Solo se usa sin red: el servidor lo aplica por la entidad `planificacion_lote`.
+  Future<void> queueLotResult(
+    String planningId, {
+    required String loteId,
+    required String syncId,
+    required bool executed,
+    String? justification,
+  });
+
   /// Marca como ejecutado [lotName] en todas las actividades pendientes del técnico
   /// que lo incluyen. Lo llama la app al terminar la visita de ese lote.
   Future<void> markLotExecutedForUser(String userId, String lotName);

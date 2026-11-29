@@ -6,6 +6,13 @@ Registro de cambios del código de la app Flutter. **El backend tiene su propio 
 El detalle de cada PR (diff, pruebas, capturas) vive en GitHub. Aquí queda la rationale de
 nivel sprint y los pendientes, no los comentarios de una línea.
 
+## Sprint 4 · Resultado de actividad sin conexión
+
+- `PlanningLot` conserva el `plal_sync_id` del servidor; antes se descartaba al leer el detalle.
+- El botón «Informar resultado» sin conexión guarda la operación en la cola en vez de fallar, avisa que se enviará después y deja el lote pendiente en el servidor.
+- La sincronización envía la entidad `planificacion_lote` con `plal_estado` y `plal_observacion`, sin linaje, y usa el `plal_sync_id` como registro lógico. El backend ya la aplica con las mismas reglas del envío en línea.
+- Pruebas: envío de la operación, conservación de la justificación y rechazo local de «no ejecutada» sin motivo.
+
 ## Sprint 4 · Contrato
 
 - `lib/contracts/openapi.json` se copió desde `backend-sigat/contracts/openapi.json` de la rama `feature/sprint4-backend-especie-inicio-planificacion`; ambas copias coinciden en contenido JSON. Corrige la descripción desactualizada de `/yo/inicio`, que aún decía que los bloques llegarían nulos.

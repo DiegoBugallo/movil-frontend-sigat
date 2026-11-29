@@ -105,6 +105,37 @@ class PlanningInboxController extends ChangeNotifier {
         ),
       );
 
+  /// Guarda el resultado sin conexión y avisa si el lote queda pendiente de envío.
+  Future<bool> queueLotResult(
+    String planningId, {
+    required String loteId,
+    required String syncId,
+    required bool executed,
+    String? justification,
+  }) async {
+    if (responding) return false;
+    responding = true;
+    error = null;
+    notifyListeners();
+    try {
+      await AppServices.plannings.queueLotResult(
+        planningId,
+        loteId: loteId,
+        syncId: syncId,
+        executed: executed,
+        justification: justification,
+      );
+      return true;
+    } catch (e) {
+      error = 'No se pudo guardar el resultado. Intenta de nuevo.';
+      AppLog.error('PlanningInbox.queue', e);
+      return false;
+    } finally {
+      responding = false;
+      notifyListeners();
+    }
+  }
+
   void _storeUpdated(Planning updated, {bool fromDetail = false}) {
     if (fromDetail || _details.containsKey(updated.id)) {
       _details[updated.id] = updated;

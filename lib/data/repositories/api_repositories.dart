@@ -504,7 +504,12 @@ class ApiSyncRepository implements SyncRepository {
       }
     }
 
-    final ordenados = <PendingRecord>[...visitas, ...enviables];
+    final resultados = todos
+        .where((p) => p.kind == PendingKind.resultadoLote)
+        .toList()
+      ..sort((a, b) => a.observedAt.compareTo(b.observedAt));
+
+    final ordenados = <PendingRecord>[...visitas, ...enviables, ...resultados];
     var confirmadas = 0;
     var enRevision = 0;
     var rechazadas = 0;
@@ -592,7 +597,10 @@ class ApiSyncRepository implements SyncRepository {
     final registroId = _registroIdDe(registro);
     final clienteId =
         CanonicalJson.uuidDesdeSemilla('cliente:$dispId:$registroId');
-    final linaje = registro.kind == PendingKind.visitaCampo ? null : _linaje;
+    final linaje = registro.kind == PendingKind.visitaCampo ||
+            registro.kind == PendingKind.resultadoLote
+        ? null
+        : _linaje;
     final tObservacion = CanonicalJson.instanteCanonico(registro.observedAt);
     final datos = _datosDe(registro);
 
@@ -626,6 +634,14 @@ class ApiSyncRepository implements SyncRepository {
 
   String _registroIdDe(PendingRecord registro) {
     if (registro.kind == PendingKind.visitaCampo) return registro.id;
+    if (registro.kind == PendingKind.resultadoLote) {
+      final sync = registro.payload['plal_sync_id'] as String?;
+      if (sync == null || sync.isEmpty) {
+        throw const DataException(
+            'Este resultado no tiene identificador del servidor. Ábrelo de nuevo con conexión.');
+      }
+      return sync;
+    }
     return CanonicalJson.uuidDesdeSemilla(
         'registro:${registro.ownerId}:${registro.kind.name}:${registro.id}');
   }
@@ -661,6 +677,12 @@ class ApiSyncRepository implements SyncRepository {
         };
       case PendingKind.lectura:
         return Reading.fromJson(registro.payload).toSyncDatos();
+      case PendingKind.resultadoLote:
+        final p = registro.payload;
+        return {
+          'plal_estado': p['plal_estado'],
+          'plal_observacion': p['plal_observacion'],
+        };
       case PendingKind.justificacion:
         final p = registro.payload;
         return {
@@ -1195,6 +1217,35 @@ class ApiPlanningRepository implements PlanningRepository {
         );
         return Planning.fromApi(r ?? const {});
       });
+
+  @override
+  Future<void> queueLotResult(
+    String planningId, {
+    required String loteId,
+    required String syncId,
+    required bool executed,
+    String? justification,
+  }) async {
+    final motivo = justification?.trim();
+    if (!executed && (motivo == null || motivo.isEmpty)) {
+      throw const DataException('Escribe por qué no se ejecutó.');
+    }
+    final dueno = RecordOwner.requerido();
+    await _pendientes.put(PendingRecord(
+      id: 'plal-$syncId',
+      ownerId: dueno,
+      kind: PendingKind.resultadoLote,
+      label: 'Actividad · ${executed ? 'ejecutada' : 'no ejecutada'}',
+      observedAt: DateTime.now(),
+      payload: {
+        'plan_id': planningId,
+        'lote_id': loteId,
+        'plal_sync_id': syncId,
+        'plal_estado': executed ? 'ejecutada' : 'no_ejecutada',
+        'plal_observacion': (motivo == null || motivo.isEmpty) ? null : motivo,
+      },
+    ));
+  }
 
   /// Se llama al terminar la visita de un lote (puede ser sin conexión): queda en el
   /// teléfono como pendiente y viaja con la sincronización (entidad `planificacion_lote`).

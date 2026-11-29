@@ -9,7 +9,7 @@ S4. No tocar el esquema de lectura para especie: pendiente de la respuesta de Ye
 
 ## Tasks
 - T1 S1,S2: `aplicar_resultado_lote` en backend; hecho; 81 pruebas del módulo y 361 (mod+unit) en verde; sin commit.
-- T2 S1,S2: envío del resultado encolado desde móvil; bloqueado: la cola guarda solo nombre de lote y estado, sin `plan_id` ni `plal_sync_id`; sin commit.
+- T2 S1,S2: envío del resultado encolado desde móvil; hecho; `PlanningLot.syncId` conserva `plal_sync_id`, el botón guarda sin red y `push` envía la entidad `planificacion_lote`; sin commit aún.
 
 ## Log
 L1. "OK, entonces no se si podrias tocar la parte del backend tambien para resolver ese punto y la parte del frontend tambien si te refieres a que hay que cambiar ese contrato de /yo/inicio Aunque quiero que tengas en cuenta que la parte del backend entra dentro de la rama feature/sprint4... Creo que es, no de develop directamente... Entonces antes de verificar los controles de calidad y de hacer las pruebas pertinentes me parece que hay que hacer esas cosas que se mencionaban de cubrir en este sprint"

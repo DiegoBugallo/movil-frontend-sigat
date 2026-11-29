@@ -142,6 +142,7 @@ class PlanningLot {
     required this.label,
     required this.result,
     required this.justification,
+    this.syncId,
   });
 
   final String? id;
@@ -149,6 +150,10 @@ class PlanningLot {
   final String label;
   final LotResult result;
   final String? justification;
+
+  /// Registro lógico del resultado (`plal_sync_id`): es el identificador que usa la
+  /// sincronización offline. Se descarta al leer la respuesta si el backend no lo envía.
+  final String? syncId;
 }
 
 /// Planificación creada por el Agrónomo y dirigida a un técnico o a un productor.
@@ -168,6 +173,7 @@ class Planning {
     this.lotNames = const [],
     this.lotIds = const {},
     this.lotIdsInOrder = const [],
+    this.lotSyncIds = const {},
     this.observations,
     this.doc,
     this.status = PlanningStatus.pendiente,
@@ -206,6 +212,9 @@ class Planning {
   final Map<String, LotResult> lotResults;
   final Map<String, String> lotJustifications;
 
+  /// `plal_sync_id` por lote: lo necesita el envío sin conexión del resultado.
+  final Map<String, String> lotSyncIds;
+
   /// Solo el PRODUCTOR acepta o rechaza, y solo mientras está pendiente.
   bool get recipientCanRespond =>
       target == PlanningTarget.productor && status.canRespond;
@@ -236,6 +245,7 @@ class Planning {
         label: repeated && id != null ? '$name (ID $id)' : name,
         result: lotResults[key] ?? LotResult.pendiente,
         justification: lotJustifications[key],
+        syncId: lotSyncIds[key],
       );
     });
   }
@@ -337,6 +347,7 @@ class Planning {
 
     final results = <String, LotResult>{};
     final justifications = <String, String>{};
+    final syncIds = <String, String>{};
     for (final r in (j['resultados_lote'] as List? ?? const [])) {
       final m = Map<String, dynamic>.from(r as Map);
       final name = 'Lote ${m['lote_codigo']}';
@@ -349,6 +360,8 @@ class Planning {
       final matchedName = names[index];
       final key = duplicates.contains(matchedName) ? lid! : matchedName;
       results[key] = LotResult.fromDb(m['plal_estado'] as String?);
+      final syncId = m['plal_sync_id']?.toString();
+      if (syncId != null && syncId.isNotEmpty) syncIds[key] = syncId;
       final obs = m['plal_observacion'] as String?;
       if (obs != null && obs.isNotEmpty) justifications[key] = obs;
     }
@@ -387,6 +400,7 @@ class Planning {
       originId: j['plan_id_origen']?.toString(),
       lotResults: results,
       lotJustifications: justifications,
+      lotSyncIds: syncIds,
     );
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/widgets/widgets.dart';
+import '../../data/app_services.dart';
 import '../../data/models/planning.dart';
 import '../../shared/shared.dart';
 import 'planning_inbox_controller.dart';
@@ -59,6 +60,35 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
     if (_ctrl.responding) return;
 
     final obs = _obsCtrl.text.trim();
+    final plan = _ctrl.byId(widget.args.planningId);
+    final lote = plan?.assignedLots
+        .where((l) => widget.args.lotId != null
+            ? l.id == widget.args.lotId
+            : l.name == widget.args.lotName)
+        .singleOrNull;
+    if (!AppServices.isOnline.value && lote?.syncId != null) {
+      final guardado = await _ctrl.queueLotResult(
+        widget.args.planningId,
+        loteId: lote!.id!,
+        syncId: lote.syncId!,
+        executed: _isExecuted,
+        justification: obs.isEmpty ? null : obs,
+      );
+      if (!mounted) return;
+      if (guardado) {
+        AppMessenger.pending(
+          'Guardado sin conexión',
+          message:
+              'La actividad se enviará cuando vuelvas a tener red. El lote sigue pendiente en el servidor.',
+        );
+        Navigator.of(context).pop();
+      } else {
+        AppMessenger.error('No se pudo guardar el resultado',
+            message: _ctrl.error);
+      }
+      return;
+    }
+
     final ok = await _ctrl.reportLotResult(
       widget.args.planningId,
       widget.args.lotName,
