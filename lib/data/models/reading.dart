@@ -12,23 +12,64 @@ enum TrapCondition {
   const TrapCondition(this.label);
   final String label;
 
-  /// La BD solo conoce dos condiciones (`condicion_trampa`): 1 = Normal, 2 = Dañada.
-  /// Caída y sin atrayente son daños de la trampa; el detalle va en las observaciones.
-  /// "No encontrada" no es una condición: es una trampa NO LEÍDA (`lect_leida = false`)
-  /// y la BD exige su justificación (`lect_justificacion`).
   int get dbCondId => this == buenEstado ? 1 : 2;
-
-  /// ¿Se pudo leer la trampa? Falso solo cuando no se encontró.
   bool get wasRead => this != noEncontrada;
 }
 
+/// Especie de mosca del catálogo oficial (`sigat.especie_mosca` / `GET /catalogos/especie_mosca`).
+class FlySpecies {
+  const FlySpecies({
+    required this.id,
+    required this.name,
+    this.code,
+    this.type = 'especie',
+  });
+
+  final int id;
+  final String name;
+  final int? code;
+  final String type;
+
+  bool get isNoCapture => type == 'sin_captura';
+  bool get isFlyTaxon => type == 'especie' || type == 'genero_sin_especie';
+
+  factory FlySpecies.fromApi(Map<String, dynamic> j) => FlySpecies(
+        id: (j['id'] as num).toInt(),
+        name: j['descripcion'] as String,
+        code: (j['codigo'] as num?)?.toInt(),
+        type: (j['atributos'] as Map?)?['espm_tipo'] as String? ?? 'especie',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'descripcion': name,
+        'codigo': code,
+        'atributos': {'espm_tipo': type},
+      };
+
+  /// Opción por defecto cuando el diagnóstico queda pendiente o sin especificar (RN-015).
+  static const unspecified = FlySpecies(
+    id: 0,
+    name: 'Sin especificar / Pendiente',
+    type: 'pendiente',
+  );
+
+  /// Valores oficiales sembrados en `bd/sql/02_catalogos_basicos.sql` (respaldo sin red).
+  static const List<FlySpecies> defaults = [
+    FlySpecies(id: 1, name: 'Ceratitis capitata', code: 1, type: 'especie'),
+    FlySpecies(id: 2, name: 'Anastrepha sp.', code: 56, type: 'genero_sin_especie'),
+    FlySpecies(id: 3, name: 'No captura', code: 51, type: 'sin_captura'),
+    FlySpecies(id: 4, name: 'No Tephritidae', code: 54, type: 'no_tephritidae'),
+  ];
+
+  @override
+  bool operator ==(Object other) => other is FlySpecies && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+}
+
 /// Fotografía de evidencia asociada a una lectura.
-///
-/// `localPath` es la ruta que entregó la cámara o la galería. En móvil suele
-/// ser TEMPORAL, así que no sirve como referencia permanente: cuando exista
-/// almacenamiento local propio, el archivo debe copiarse a una carpeta de la
-/// app y guardarse esa ruta. `remoteRef` es la referencia que devolverá el
-/// backend; hoy siempre es null porque todavía no hay servidor.
 class Evidence {
   const Evidence({
     required this.id,
@@ -54,24 +95,16 @@ class Evidence {
   final String mimeType;
   final int sizeBytes;
   final DateTime capturedAt;
-
-  /// Contenido en memoria, para previsualizar en móvil y web sin usar dart:io.
   final Uint8List? bytes;
-
-  // --- Relación con el registro al que pertenece ---
   final String? readingId;
   final String? trapId;
   final String? lotId;
   final String? userId;
-
-  /// Referencia que devuelve el backend (id o URL). Null = todavía no se envió.
   final String? remoteRef;
   final UploadStatus uploadStatus;
-
   final double? lat;
   final double? lng;
 
-  /// Crea una evidencia a partir de una foto ya validada.
   factory Evidence.fromPhoto(PhotoFile photo, {required String id, required String observation}) => Evidence(
         id: id,
         observation: observation,
@@ -82,7 +115,6 @@ class Evidence {
         bytes: photo.bytes,
       );
 
-  /// Completa la relación con la lectura en el momento de guardar.
   Evidence attachTo({required String readingId, required String trapId, required String lotId, String? userId}) =>
       Evidence(
         id: id,
@@ -119,8 +151,6 @@ class Evidence {
         'lng': lng,
       };
 
-  /// Reconstruye la evidencia guardada en el teléfono. Los bytes NO se guardan en la
-  /// cola local (pesan mucho): la vista previa vuelve a leerse de [localPath].
   factory Evidence.fromJson(Map<String, dynamic> j) => Evidence(
         id: j['id'] as String,
         observation: j['observation'] as String? ?? '',
@@ -150,6 +180,8 @@ class Reading {
     required this.observedAt,
     required this.specimens,
     required this.condition,
+    this.speciesId,
+    this.speciesName,
     this.bodyChangeDate,
     this.attractantChangeDate,
     this.observations,
@@ -164,16 +196,15 @@ class Reading {
   final DateTime observedAt;
   final int specimens;
   final TrapCondition condition;
+  final int? speciesId;
+  final String? speciesName;
   final DateTime? bodyChangeDate;
   final DateTime? attractantChangeDate;
   final String? observations;
   final List<Evidence> evidence;
   final bool synced;
 
-  /// Carga útil para `POST /sync/batch` (entidad `lectura_trampa`), con los NOMBRES DE
-  /// COLUMNA de la BD. El backend completa `usua_id`, `disp_id`, `oper_id` y
-  /// `lect_t_sincronizacion`; el teléfono solo aporta lo que observó.
-  /// [visitId] es la visita a la que pertenece (`visi_id`).
+  /// Carga útil para sincronización (`lectura_trampa`).
   Map<String, dynamic> toSyncPayload({required String visitId}) => {
         'lect_registro_id': id,
         'lect_version': 1,
@@ -182,6 +213,7 @@ class Reading {
         'lect_leida': condition.wasRead,
         'lect_especimenes': condition.wasRead ? specimens : null,
         'lect_justificacion': condition.wasRead ? null : (observations ?? ''),
+        if (condition.wasRead && speciesId != null) 'espm_id': speciesId,
         'cond_id': condition.dbCondId,
         'lect_fecha_cambio_cuerpo': bodyChangeDate?.toIso8601String().substring(0, 10),
         'lect_fecha_cambio_atrayente': attractantChangeDate?.toIso8601String().substring(0, 10),
@@ -197,14 +229,14 @@ class Reading {
         'observed_at': observedAt.toIso8601String(),
         'specimens': specimens,
         'condition': condition.name,
+        if (speciesId != null) 'species_id': speciesId,
+        if (speciesName != null) 'species_name': speciesName,
         'body_change_date': bodyChangeDate?.toIso8601String(),
         'attractant_change_date': attractantChangeDate?.toIso8601String(),
         'observations': observations,
         'evidence': evidence.map((e) => e.toJson()).toList(),
       };
 
-  /// Lectura guardada en el teléfono (cola de pendientes). [synced] siempre es false:
-  /// solo el servidor puede confirmar que la recibió.
   factory Reading.fromJson(Map<String, dynamic> j) {
     DateTime? fecha(dynamic v) => v == null ? null : DateTime.parse(v as String);
     return Reading(
@@ -216,6 +248,8 @@ class Reading {
       specimens: (j['specimens'] as num?)?.toInt() ?? 0,
       condition: TrapCondition.values.firstWhere((c) => c.name == j['condition'],
           orElse: () => TrapCondition.buenEstado),
+      speciesId: (j['species_id'] as num?)?.toInt(),
+      speciesName: j['species_name'] as String?,
       bodyChangeDate: fecha(j['body_change_date']),
       attractantChangeDate: fecha(j['attractant_change_date']),
       observations: j['observations'] as String?,

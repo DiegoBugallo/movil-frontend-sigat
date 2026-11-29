@@ -2,14 +2,16 @@ import 'package:flutter/material.dart';
 
 import '../../app/routes.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/app_services.dart';
 import '../../data/models/planning.dart';
+import '../../data/models/user_session.dart';
 import '../../data/pdf_service.dart';
 import '../../shared/shared.dart';
 import 'planning_inbox_controller.dart';
+import 'report_lot_result_screen.dart';
 
 /// Detalle de una planificación recibida. El PRODUCTOR la acepta o rechaza; la actividad del
-/// TÉCNICO ya viene autorizada (regla de la BD) y solo muestra su avance por lote.
-/// Lee del controlador por id, así que el estado siempre está al día.
+/// TÉCNICO ya viene autorizada (regla de la BD) y permite informar su avance por lote.
 class PlanningDetailScreen extends StatefulWidget {
   const PlanningDetailScreen({super.key, required this.planningId});
   final String planningId;
@@ -20,6 +22,7 @@ class PlanningDetailScreen extends StatefulWidget {
 
 class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
   bool _downloading = false;
+  final _ctrl = PlanningInboxController.instance;
 
   Future<void> _download(Planning p) async {
     if (_downloading) return;
@@ -32,8 +35,6 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
       _downloading = false;
     }
   }
-
-  final _ctrl = PlanningInboxController.instance;
 
   Future<void> _accept(Planning p) async {
     final ok = await showAppConfirmDialog(
@@ -54,6 +55,8 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final esTecnico = AppServices.session.value?.role == UserRole.tecnico;
+
     return Scaffold(
       backgroundColor: AppColors.surface,
       appBar: const SimpleAppBar(title: 'Detalles de asignación'),
@@ -109,8 +112,6 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                   if (p.scheduleFrom != null)
                     InfoRowData('Horario', value: '${p.scheduleFrom} – ${p.scheduleTo ?? ''}'),
                   if (p.lotNames.isNotEmpty) InfoRowData('Lotes', value: p.lotNames.join(', ')),
-                  if (p.target == PlanningTarget.tecnico)
-                    for (final n in p.lotNames) InfoRowData(n, value: p.resultOf(n).label),
                   InfoRowData('Enviada por', value: p.createdByName),
                   if (p.respondedAt != null)
                     InfoRowData('Respondida', value: Fmt.date(p.respondedAt!)),
@@ -123,6 +124,46 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                     title: 'Rechazaste esta planificación',
                     message: p.rejectionReason,
                   ),
+                ],
+
+                // --- Resultado por lote (solo Técnico) ---
+                if (p.target == PlanningTarget.tecnico && p.lotNames.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.lg),
+                  const SectionTitle('Resultado por lote'),
+                  const SizedBox(height: AppSpacing.sm),
+                  for (final n in p.lotNames) ...[
+                    AppCard(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: Text(n, style: AppText.h3)),
+                              Text(p.resultOf(n).label, style: AppText.caption),
+                            ],
+                          ),
+                          if (p.lotJustifications[n] != null && p.lotJustifications[n]!.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(p.lotJustifications[n]!, style: AppText.bodySm),
+                          ],
+                          if (esTecnico &&
+                              p.status == PlanningStatus.pendiente &&
+                              p.resultOf(n) == LotResult.pendiente) ...[
+                            const SizedBox(height: AppSpacing.md),
+                            SecondaryButton(
+                              label: 'Informar resultado',
+                              onPressed: () => Navigator.of(context).pushNamed(
+                                AppRoutes.planningReportResult,
+                                arguments: ReportLotResultArgs(planningId: p.id, lotName: n),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
                 ],
 
                 // --- Documento ---
@@ -165,13 +206,8 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                         : 'Actividad autorizada',
                     message: p.status == PlanningStatus.completada
                         ? 'Todos los lotes de esta actividad tienen resultado.'
-                        : 'No necesitas aceptarla. Se completa cuando termines tu visita en cada lote asignado.',
+                        : 'Puedes informar el resultado de cada lote aquí o finalizar su visita en campo.',
                   ),
-                  for (final n in p.lotNames)
-                    if (p.lotJustifications[n] != null) ...[
-                      const SizedBox(height: AppSpacing.sm),
-                      AlertBanner(title: '$n no se ejecutó', message: p.lotJustifications[n]),
-                    ],
                 ] else if (!p.status.canRespond) ...[
                   const SizedBox(height: AppSpacing.lg),
                   AlertBanner(

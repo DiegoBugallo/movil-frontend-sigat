@@ -39,6 +39,7 @@ import '../features/shell/main_shell.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/sync/sync_screen.dart';
 import '../features/traps/identify_trap_screen.dart';
+import '../features/planning/report_lot_result_screen.dart';
 import '../features/traps/scan_trap_screen.dart';
 import '../features/traps/trap_identified_screen.dart';
 import '../features/planning/document_viewer_screen.dart';
@@ -47,6 +48,7 @@ import '../features/planning/planning_list_screen.dart';
 import '../features/planning/reject_planning_screen.dart';
 import '../features/visit/finish_lot_screen.dart';
 import '../features/visit/finish_visit_screen.dart';
+
 
 /// Rutas con nombre (sirven igual para la versión web).
 /// Para agregar una pantalla: constante + caso en [onGenerateRoute] + rol en [_roleOf].
@@ -89,6 +91,7 @@ class AppRoutes {
   static const planningDetail = '/plannings/detail'; // arguments: String planningId
   static const planningReject = '/plannings/reject'; // arguments: String planningId
   static const documentViewer = '/plannings/document'; // arguments: Planning
+  static const planningReportResult = '/plannings/report-result'; // arguments: ReportLotResultArgs
 
   // ---------- Agrónomo ----------
   static const agronomistHome = '/agronomist';
@@ -132,9 +135,9 @@ class AppRoutes {
     return null;
   }
 
-  static const _tecnicoRoutes = {
+static const _tecnicoRoutes = {
     home, lots, lotDetail, identifyTrap, scanTrap, trapIdentified, registerReading,
-    evidence, finishLot, finishVisit, sync, history,
+    evidence, finishLot, finishVisit, sync, history, planningReportResult,
   };
 
   /// Rutas de más de un rol: hay que tener sesión con un rol conocido.
@@ -198,6 +201,8 @@ class AppRoutes {
         PlanningDetailScreen(planningId: s.arguments! as String),
       planningReject when s.arguments is String =>
         RejectPlanningScreen(planningId: s.arguments! as String),
+      planningReportResult when s.arguments is ReportLotResultArgs =>
+        ReportLotResultScreen(args: s.arguments! as ReportLotResultArgs),
       documentViewer when s.arguments is Planning =>
         DocumentViewerScreen(planning: s.arguments! as Planning),
       // Agrónomo

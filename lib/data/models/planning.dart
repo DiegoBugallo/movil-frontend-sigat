@@ -58,8 +58,6 @@ enum DocKind {
   final String label;
   final String defaultMime;
 
-  /// Deduce el tipo por la extensión. Solo se usa con datos que vienen del
-  /// servidor; lo que elige el usuario se valida por su contenido.
   static DocKind fromFileName(String name) {
     final n = name.toLowerCase();
     if (n.endsWith('.doc') || n.endsWith('.docx')) return word;
@@ -71,12 +69,6 @@ enum DocKind {
 }
 
 /// Documento de instrucciones adjunto a una planificación.
-///
-/// Dos orígenes:
-///  * Elegido en ESTE dispositivo por el agrónomo: trae `bytes`, el contenido
-///    real del archivo. Vive solo en memoria y NO se serializa: cuando exista
-///    el servidor, se sube y aquí queda su identificador o URL.
-///  * Llegado del servidor: sin `bytes`.
 class PlanningDoc {
   const PlanningDoc({
     required this.id,
@@ -92,22 +84,18 @@ class PlanningDoc {
   final String id;
   final String fileName;
   final int sizeBytes;
-
-  /// Número de páginas si se conoce (solo PDF). null = desconocido.
   final int? pages;
   final DocKind kind;
   final String? mimeType;
   final Uint8List? bytes;
   final String? assetPath;
 
-  /// Hay archivo real disponible en el dispositivo.
   bool get hasLocalFile => bytes != null;
 
   String get sizeLabel => sizeBytes >= 1024 * 1024
       ? '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1).replaceAll('.', ',')} MB'
       : '${(sizeBytes / 1024).round()} KB';
 
-  /// "8 páginas · 2,4 MB", "Documento Word · 340 KB", "Imagen · 1,2 MB".
   String get detailLabel => switch (kind) {
         DocKind.pdf => pages == null
             ? 'PDF · $sizeLabel'
@@ -132,7 +120,6 @@ class PlanningDoc {
     );
   }
 
-  /// Los `bytes` no viajan aquí: el archivo se sube aparte (multipart).
   Map<String, dynamic> toJson() => {
         'id': id,
         'file_name': fileName,
@@ -144,9 +131,6 @@ class PlanningDoc {
 }
 
 /// Planificación creada por el Agrónomo y dirigida a un técnico o a un productor.
-///
-/// Un solo modelo para los dos casos: cambian los campos que se llenan
-/// (`lotNames` solo aplica al técnico), no el ciclo de estados.
 class Planning {
   const Planning({
     required this.id,
@@ -161,6 +145,7 @@ class Planning {
     this.scheduleFrom,
     this.scheduleTo,
     this.lotNames = const [],
+    this.lotIds = const {},
     this.observations,
     this.doc,
     this.status = PlanningStatus.pendiente,
@@ -173,57 +158,36 @@ class Planning {
 
   final String id;
   final PlanningTarget target;
-
-  /// Usuario que la recibe. El backend debe entregar solo las suyas.
   final String recipientId;
   final String recipientName;
-
-  /// Actividad: "Muestreo de cultivos", "Revisión de trampas"...
   final String activity;
-
   final DateTime startDate;
   final DateTime? endDate;
-
-  /// Horario opcional (ej. 08:00 – 16:00).
   final String? scheduleFrom;
   final String? scheduleTo;
-
-  /// Lotes asignados. Solo se usa cuando [target] es técnico.
   final List<String> lotNames;
+
+  /// Mapeo nombre visible (`Lote 02`) → `lote_id` numérico en BD.
+  final Map<String, String> lotIds;
 
   final String? observations;
   final PlanningDoc? doc;
-
   final PlanningStatus status;
-
-  /// Motivo que escribió quien la rechazó. Se conserva para que el Agrónomo
-  /// pueda consultarlo y reprogramar.
   final String? rejectionReason;
   final DateTime? respondedAt;
-
   final DateTime createdAt;
   final String createdByName;
-
-  /// BD `plan_id_origen`. Una actividad de técnico apunta a la planificación del
-  /// productor YA ACEPTADA de la que sale; la del productor no tiene origen.
   final String? originId;
-
-  /// Resultado por lote (clave = nombre del lote). Solo aplica al técnico.
   final Map<String, LotResult> lotResults;
-
-  /// Justificación obligatoria de los lotes "no ejecutada".
   final Map<String, String> lotJustifications;
 
-  /// Solo el PRODUCTOR acepta o rechaza, y solo mientras está pendiente.
   bool get recipientCanRespond => target == PlanningTarget.productor && status.canRespond;
 
   LotResult resultOf(String lotName) => lotResults[lotName] ?? LotResult.pendiente;
 
-  /// Todos los lotes de la actividad de técnico ya tienen resultado.
   bool get allLotsResolved =>
       lotNames.isNotEmpty && lotNames.every((n) => resultOf(n) != LotResult.pendiente);
 
-  /// Periodo legible: "15 nov - 22 dic · 7 días" o solo la fecha.
   int? get durationDays => endDate?.difference(startDate).inDays;
 
   Planning copyWith({
@@ -245,6 +209,7 @@ class Planning {
         scheduleFrom: scheduleFrom,
         scheduleTo: scheduleTo,
         lotNames: lotNames,
+        lotIds: lotIds,
         observations: observations,
         doc: doc,
         status: status ?? this.status,
@@ -269,6 +234,7 @@ class Planning {
         scheduleFrom: j['schedule_from'] as String?,
         scheduleTo: j['schedule_to'] as String?,
         lotNames: (j['lot_names'] as List?)?.cast<String>() ?? const [],
+        lotIds: ((j['lot_ids'] as Map?) ?? const {}).map((k, v) => MapEntry(k as String, v.toString())),
         observations: j['observations'] as String?,
         doc: j['doc'] == null ? null : PlanningDoc.fromJson(j['doc'] as Map<String, dynamic>),
         status: PlanningStatus.values.firstWhere((s) => s.name == j['status'],
@@ -283,16 +249,53 @@ class Planning {
         lotJustifications: ((j['lot_justifications'] as Map?) ?? const {}).cast<String, String>(),
       );
 
-  /// Construye la planificación desde una fila de la vista `v_planificacion`
-  /// (lo que devuelve `GET /plannings`). Los nombres son los de la BD.
-  /// `lotes` llega como lista de códigos de lote; los resultados por lote se
-  /// piden aparte (`lot_results`) cuando el backend los exponga.
   factory Planning.fromApi(Map<String, dynamic> j) {
     String? hhmm(dynamic v) => v == null ? null : (v as String).substring(0, 5);
     final rol = (j['rol_destinatario'] as String? ?? '').toLowerCase();
+    final tipo = j['tipo'] as String?;
+    final esTecnico = tipo != null ? tipo == 'tecnico' : rol.startsWith('t');
+
+    final rawLotes = (j['lotes'] as List?) ?? const [];
+    final rawLoteIds = (j['lote_ids'] as List?) ?? const [];
+    final names = <String>[];
+    final ids = <String, String>{};
+    for (var i = 0; i < rawLotes.length; i++) {
+      final name = 'Lote ${rawLotes[i]}';
+      names.add(name);
+      if (i < rawLoteIds.length) {
+        ids[name] = rawLoteIds[i].toString();
+      }
+    }
+
+    final results = <String, LotResult>{};
+    final justifications = <String, String>{};
+    for (final r in (j['resultados_lote'] as List? ?? const [])) {
+      final m = Map<String, dynamic>.from(r as Map);
+      final cod = m['lote_codigo']?.toString();
+      final lid = m['lote_id']?.toString();
+      String? matchedName;
+      if (cod != null && names.contains('Lote $cod')) {
+        matchedName = 'Lote $cod';
+      } else if (lid != null) {
+        for (final entry in ids.entries) {
+          if (entry.value == lid) {
+            matchedName = entry.key;
+            break;
+          }
+        }
+      }
+      if (matchedName != null) {
+        results[matchedName] = LotResult.fromDb(m['plal_estado'] as String?);
+        final obs = m['plal_observacion'] as String?;
+        if (obs != null && obs.isNotEmpty) {
+          justifications[matchedName] = obs;
+        }
+      }
+    }
+
     return Planning(
       id: j['plan_id'].toString(),
-      target: rol.startsWith('t') ? PlanningTarget.tecnico : PlanningTarget.productor,
+      target: esTecnico ? PlanningTarget.tecnico : PlanningTarget.productor,
       recipientId: j['usua_id_destinatario'].toString(),
       recipientName: j['destinatario'] as String,
       activity: j['plan_actividad'] as String,
@@ -300,7 +303,8 @@ class Planning {
       endDate: j['plan_fecha_fin'] == null ? null : DateTime.parse(j['plan_fecha_fin'] as String),
       scheduleFrom: hhmm(j['plan_hora_desde']),
       scheduleTo: hhmm(j['plan_hora_hasta']),
-      lotNames: ((j['lotes'] as List?) ?? const []).map((e) => 'Lote $e').toList(),
+      lotNames: names,
+      lotIds: ids,
       observations: j['plan_observaciones'] as String?,
       doc: j['documento'] == null
           ? null
@@ -312,6 +316,8 @@ class Planning {
       createdAt: DateTime.parse(j['plan_creada_en'] as String),
       createdByName: j['creador'] as String? ?? '',
       originId: j['plan_id_origen']?.toString(),
+      lotResults: results,
+      lotJustifications: justifications,
     );
   }
 
@@ -326,6 +332,7 @@ class Planning {
         'schedule_from': scheduleFrom,
         'schedule_to': scheduleTo,
         'lot_names': lotNames,
+        'lot_ids': lotIds,
         'observations': observations,
         'doc': doc?.toJson(),
         'status': status.name,

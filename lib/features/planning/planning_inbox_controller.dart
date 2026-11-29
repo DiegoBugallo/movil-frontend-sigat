@@ -53,6 +53,21 @@ class PlanningInboxController extends ChangeNotifier {
 
   Future<bool> reject(String id, String reason) =>
       _respond(() => AppServices.plannings.reject(id, reason));
+  
+  Future<bool> reportLotResult(
+    String planningId,
+    String lotName, {
+    required bool executed,
+    String? justification,
+  }) =>
+      _respond(
+        () => AppServices.plannings.reportLotResult(
+          planningId,
+          lotName,
+          executed: executed,
+          justification: justification,
+        ),
+      );
 
   Future<bool> _respond(Future<Planning> Function() action) async {
     if (responding) return false; // evita el doble toque

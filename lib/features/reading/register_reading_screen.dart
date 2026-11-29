@@ -9,6 +9,7 @@ import '../../data/models/photo_file.dart';
 import '../../data/models/reading.dart';
 import '../../data/models/trap.dart';
 import '../../data/photo_service.dart';
+import '../../data/species_catalog_service.dart';
 import '../../shared/shared.dart';
 import '../visit/visit_controller.dart';
 import 'evidence_screen.dart';
@@ -28,8 +29,10 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
   final _obsCtrl = TextEditingController();
 
   DateTime _observedDate = DateTime.now();
-  final DateTime _openedAt = DateTime.now(); // hora automática
+  final DateTime _openedAt = DateTime.now();
   TrapCondition _condition = TrapCondition.buenEstado;
+  List<FlySpecies> _speciesCatalog = FlySpecies.defaults;
+  FlySpecies _selectedSpecies = FlySpecies.unspecified;
   DateTime? _bodyChange;
   DateTime? _attractantChange;
   final List<Evidence> _evidence = [];
@@ -38,15 +41,29 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
   bool _saved = false;
 
   @override
+  void initState() {
+    super.initState();
+    _loadSpecies();
+  }
+
+  Future<void> _loadSpecies() async {
+    final loaded = await SpeciesCatalogService.instance.loadSpecies();
+    if (!mounted || loaded.isEmpty) return;
+    setState(() {
+      _speciesCatalog = loaded;
+      if (_selectedSpecies.id != 0 && !loaded.contains(_selectedSpecies)) {
+        _selectedSpecies = FlySpecies.unspecified;
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _specimensCtrl.dispose();
     _obsCtrl.dispose();
     super.dispose();
   }
 
-  /// "Adjuntar evidencia": elegir origen → validar → previsualizar → confirmar.
-  /// Si la persona pide otra foto, vuelve a abrir el selector de origen.
-  /// Cancelar en cualquier paso no modifica el formulario.
   Future<void> _addEvidence() async {
     while (mounted) {
       final choice = await showPhotoSourceSheet(
@@ -55,7 +72,7 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
         message: 'Fotografía de la trampa o del daño observado.',
         isWeb: PhotoService.instance.cameraIsFilePickerOnWeb,
       );
-      if (choice == null || !mounted) return; // canceló
+      if (choice == null || !mounted) return;
 
       final source = choice == PhotoSourceChoice.camara ? PhotoSource.camara : PhotoSource.galeria;
       PhotoFile? photo;
@@ -64,20 +81,20 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
       } on PhotoException catch (e) {
         if (!mounted) return;
         _showError(e.message);
-        continue; // deja reintentar sin salir del flujo
+        continue;
       }
-      if (photo == null || !mounted) return; // canceló la cámara o la galería
+      if (photo == null || !mounted) return;
 
       final result = await Navigator.of(context).pushNamed(AppRoutes.evidence, arguments: photo);
       if (!mounted) return;
       if (result is EvidenceResult) {
-        if (result.changeSource) continue; // quiere elegir otra foto
+        if (result.changeSource) continue;
         if (result.evidence != null) {
           setState(() => _evidence.add(result.evidence!));
           return;
         }
       }
-      return; // volvió atrás sin confirmar
+      return;
     }
   }
 
@@ -92,17 +109,42 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
     if (ok && mounted) setState(() => _evidence.removeAt(index));
   }
 
-  void _showError(String message) => AppMessenger.error('No se pudo adjuntar la evidencia', message: message);
+  void _showError(String message) =>
+      AppMessenger.error('No se pudo adjuntar la evidencia', message: message);
+
+  String? _validateSpeciesCoherence() {
+    if (!_condition.wasRead || _selectedSpecies.id == 0) return null;
+    final count = int.tryParse(_specimensCtrl.text.trim());
+    if (count == null) return null;
+    if (count == 0 && _selectedSpecies.isFlyTaxon) {
+      return 'Con 0 especímenes selecciona "No captura" o "Sin especificar".';
+    }
+    if (count > 0 && _selectedSpecies.isNoCapture) {
+      return 'Si registraste $count especímenes, no puedes elegir "No captura".';
+    }
+    return null;
+  }
 
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
+
+    final coherenceError = _validateSpeciesCoherence();
+    if (coherenceError != null) {
+      AppMessenger.error('Revisa la especie seleccionada', message: coherenceError);
+      return;
+    }
+
     setState(() => _saving = true);
     final visit = VisitController.instance;
     final observedAt = DateTime(
-        _observedDate.year, _observedDate.month, _observedDate.day, _openedAt.hour, _openedAt.minute);
+      _observedDate.year,
+      _observedDate.month,
+      _observedDate.day,
+      _openedAt.hour,
+      _openedAt.minute,
+    );
     final readingId = 'r-${DateTime.now().microsecondsSinceEpoch}';
-    // Cada evidencia queda relacionada con ESTA lectura, su trampa y su lote.
     final evidencias = [
       for (final e in _evidence)
         e.attachTo(
@@ -112,6 +154,9 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
           userId: AppServices.session.value?.userId,
         ),
     ];
+
+    final hasSpecies = _condition.wasRead && _selectedSpecies.id != 0;
+
     try {
       await visit.saveReading(Reading(
         id: readingId,
@@ -119,8 +164,10 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
         trapLabel: widget.trap.label,
         lotId: widget.trap.lotId,
         observedAt: observedAt,
-        specimens: int.parse(_specimensCtrl.text),
+        specimens: !_condition.wasRead ? 0 : (int.tryParse(_specimensCtrl.text) ?? 0),
         condition: _condition,
+        speciesId: hasSpecies ? _selectedSpecies.id : null,
+        speciesName: hasSpecies ? _selectedSpecies.name : null,
         bodyChangeDate: _bodyChange,
         attractantChangeDate: _attractantChange,
         observations: _obsCtrl.text.trim().isEmpty ? null : _obsCtrl.text.trim(),
@@ -131,7 +178,6 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
         _saving = false;
         _saved = true;
       });
-      // Se muestra "Lectura guardada" un momento y luego pasa a Visita en curso.
       await Future<void>.delayed(const Duration(milliseconds: 1100));
       if (mounted) ShellNav.goTo(context, AppTab.visita);
     } catch (e) {
@@ -144,133 +190,176 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
   @override
   Widget build(BuildContext context) {
     final lot = VisitController.instance.activeLot;
-    // Si hay datos sin guardar, el botón atrás pregunta antes de salir.
+    final speciesItems = [FlySpecies.unspecified, ..._speciesCatalog];
+
     return ListenableBuilder(
       listenable: Listenable.merge([_specimensCtrl, _obsCtrl]),
       builder: (context, _) => DiscardChangesGuard(
         hasChanges: !_saved &&
-              (_specimensCtrl.text.trim().isNotEmpty ||
-                  _obsCtrl.text.trim().isNotEmpty ||
-                  _evidence.isNotEmpty ||
-                  _bodyChange != null ||
-                  _attractantChange != null),
+            (_specimensCtrl.text.trim().isNotEmpty ||
+                _obsCtrl.text.trim().isNotEmpty ||
+                _selectedSpecies.id != 0 ||
+                _evidence.isNotEmpty ||
+                _bodyChange != null ||
+                _attractantChange != null),
         message: 'La lectura y las evidencias que adjuntaste no se guardarán.',
         child: Scaffold(
-      appBar: const SimpleAppBar(title: 'Registrar lectura', actions: [LocalStorageBadge()]),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(AppSpacing.screenH),
-          children: [
-            TrapHeaderCard(code: widget.trap.label, subtitle: lot == null ? widget.trap.icaCode : '${lot.name} · ${lot.crop}'),
-            const SizedBox(height: AppSpacing.lg),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          appBar: const SimpleAppBar(title: 'Registrar lectura', actions: [LocalStorageBadge()]),
+          body: Form(
+            key: _formKey,
+            child: ListView(
+              padding: const EdgeInsets.all(AppSpacing.screenH),
               children: [
-                Expanded(
-                  child: AppDateField(
-                    label: 'Fecha de observación',
-                    value: _observedDate,
-                    lastDate: DateTime.now(),
-                    onChanged: (d) => setState(() => _observedDate = d ?? DateTime.now()),
-                  ),
+                TrapHeaderCard(
+                  code: widget.trap.label,
+                  subtitle: lot == null ? widget.trap.icaCode : '${lot.name} · ${lot.crop}',
                 ),
-                const SizedBox(width: 12),
-                Expanded(child: ReadOnlyField(label: 'Hora (automática)', value: Fmt.time(_openedAt))),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            AppTextField(
-              label: 'Número de especímenes',
-              controller: _specimensCtrl,
-              hint: '0',
-              keyboardType: TextInputType.number,
-              enabled: !_saved,
-              validator: (v) {
-                if (v == null || v.isEmpty) return 'Ingresa el número de especímenes (0 si no hay)';
-                if (int.tryParse(v) == null) return 'Solo números enteros';
-                return null;
-              },
-            ),
-            const SizedBox(height: AppSpacing.md),
-            AppDropdownField<TrapCondition>(
-              label: 'Estado de la trampa',
-              value: _condition,
-              items: TrapCondition.values,
-              itemLabel: (c) => c.label,
-              onChanged: (c) => setState(() => _condition = c),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            AppDateField(
-              label: 'Fecha de cambio del cuerpo',
-              optional: true,
-              value: _bodyChange,
-              onChanged: (d) => setState(() => _bodyChange = d),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            AppDateField(
-              label: 'Fecha de cambio del atrayente',
-              optional: true,
-              value: _attractantChange,
-              onChanged: (d) => setState(() => _attractantChange = d),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            AppTextField(
-              label: 'Observaciones',
-              controller: _obsCtrl,
-              hint: 'Escribe una observación (opcional)',
-              maxLines: 2,
-              enabled: !_saved,
-            ),
-            if (_evidence.isNotEmpty) ...[
-              const SizedBox(height: AppSpacing.lg),
-              FieldLabel('Evidencias (${_evidence.length})'),
-              SizedBox(
-                height: 84,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _evidence.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) => _EvidenceThumb(
-                    evidence: _evidence[i],
-                    onRemove: _saved ? null : () => _removeEvidence(i),
-                  ),
-                ),
-              ),
-            ],
-            ValueListenableBuilder<bool>(
-              valueListenable: AppServices.isOnline,
-              builder: (_, online, __) => online
-                  ? const SizedBox.shrink()
-                  : const Padding(
-                      padding: EdgeInsets.only(top: AppSpacing.lg),
-                      child: AlertBanner(
-                        type: AlertType.info,
-                        title: 'Sin conexión — los datos se guardarán en el dispositivo.',
+                const SizedBox(height: AppSpacing.lg),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: AppDateField(
+                        label: 'Fecha de observación',
+                        value: _observedDate,
+                        lastDate: DateTime.now(),
+                        onChanged: (d) => setState(() => _observedDate = d ?? DateTime.now()),
                       ),
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(child: ReadOnlyField(label: 'Hora (automática)', value: Fmt.time(_openedAt))),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppDropdownField<TrapCondition>(
+                  label: 'Estado de la trampa',
+                  value: _condition,
+                  items: TrapCondition.values,
+                  itemLabel: (c) => c.label,
+                  onChanged: (c) {
+                    if (_saved) return;
+                    setState(() {
+                      _condition = c;
+                      if (!c.wasRead) {
+                        _specimensCtrl.clear();
+                        _selectedSpecies = FlySpecies.unspecified;
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppTextField(
+                  label: 'Número de especímenes',
+                  controller: _specimensCtrl,
+                  hint: !_condition.wasRead ? 'No aplica (no leída)' : '0',
+                  keyboardType: TextInputType.number,
+                  enabled: !_saved && _condition.wasRead,
+                  validator: (v) {
+                    if (!_condition.wasRead) return null;
+                    if (v == null || v.isEmpty) return 'Ingresa el número de especímenes (0 si no hay)';
+                    if (int.tryParse(v) == null) return 'Solo números enteros';
+                    if (int.parse(v) < 0) return 'No puede ser negativo';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: AppSpacing.md),
+                if (_condition.wasRead)
+                  AppDropdownField<FlySpecies>(
+                    label: 'Especie observada',
+                    value: speciesItems.contains(_selectedSpecies)
+                        ? _selectedSpecies
+                        : FlySpecies.unspecified,
+                    items: speciesItems,
+                    itemLabel: (s) => s.name,
+                    onChanged: (s) {
+                      if (_saved) return;
+                      setState(() => _selectedSpecies = s);
+                    },
+                  )
+                else
+                  const ReadOnlyField(
+                    label: 'Especie observada',
+                    value: 'No aplica (trampa no leída)',
+                  ),
+                const SizedBox(height: AppSpacing.md),
+                AppDateField(
+                  label: 'Fecha de cambio del cuerpo',
+                  optional: true,
+                  value: _bodyChange,
+                  onChanged: (d) => setState(() => _bodyChange = d),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppDateField(
+                  label: 'Fecha de cambio del atrayente',
+                  optional: true,
+                  value: _attractantChange,
+                  onChanged: (d) => setState(() => _attractantChange = d),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppTextField(
+                  label: !_condition.wasRead ? 'Justificación de no lectura *' : 'Observaciones',
+                  controller: _obsCtrl,
+                  hint: !_condition.wasRead
+                      ? 'Explica por qué no se pudo leer (obligatorio)'
+                      : 'Escribe una observación (opcional)',
+                  maxLines: 2,
+                  enabled: !_saved,
+                  validator: (v) {
+                    if (!_condition.wasRead && (v == null || v.trim().isEmpty)) {
+                      return 'Debes ingresar el motivo por el cual no se leyó la trampa';
+                    }
+                    return null;
+                  },
+                ),
+                if (_evidence.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.lg),
+                  FieldLabel('Evidencias (${_evidence.length})'),
+                  SizedBox(
+                    height: 84,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _evidence.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, i) => _EvidenceThumb(
+                        evidence: _evidence[i],
+                        onRemove: _saved ? null : () => _removeEvidence(i),
+                      ),
+                    ),
+                  ),
+                ],
+                ValueListenableBuilder<bool>(
+                  valueListenable: AppServices.isOnline,
+                  builder: (_, online, __) => online
+                      ? const SizedBox.shrink()
+                      : const Padding(
+                          padding: EdgeInsets.only(top: AppSpacing.lg),
+                          child: AlertBanner(
+                            type: AlertType.info,
+                            title: 'Sin conexión — los datos se guardarán en el dispositivo.',
+                          ),
+                        ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: BottomActions(children: [
-        if (_saved)
-          const SuccessToastBar('Lectura guardada')
-        else
-          PrimaryButton(
-            label: 'Adjuntar evidencia',
-            icon: Icons.photo_camera_outlined,
-            color: AppColors.primaryDark,
-            onPressed: _saving ? null : _addEvidence,
           ),
-        PrimaryButton(
-          label: 'Guardar lectura',
-          loadingLabel: 'Guardando...',
-          isLoading: _saving,
-          color: AppColors.primaryDark,
-          onPressed: _saved ? null : _save,
-        ),
-      ]),
+          bottomNavigationBar: BottomActions(children: [
+            if (_saved)
+              const SuccessToastBar('Lectura guardada')
+            else
+              PrimaryButton(
+                label: 'Adjuntar evidencia',
+                icon: Icons.photo_camera_outlined,
+                color: AppColors.primaryDark,
+                onPressed: _saving ? null : _addEvidence,
+              ),
+            PrimaryButton(
+              label: 'Guardar lectura',
+              loadingLabel: 'Guardando...',
+              isLoading: _saving,
+              color: AppColors.primaryDark,
+              onPressed: _saved ? null : _save,
+            ),
+          ]),
         ),
       ),
     );

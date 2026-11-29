@@ -62,6 +62,16 @@ String? _hora(DateTime? d) => d == null ? null : '${d.hour}:${d.minute.toString(
 
 const _pendienteDeEnviar = 'Guardado en este teléfono · pendiente de enviar';
 
+const _mesesCortos = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+String? _proximaActividad(DateTime? d) {
+  if (d == null) return null;
+  final hoy = DateTime.now();
+  final hora = _hora(d);
+  if (d.year == hoy.year && d.month == hoy.month && d.day == hoy.day) return hora;
+  return '${d.day} ${_mesesCortos[d.month - 1]} · $hora';
+}
+
 /* ============================================================== inicio */
 
 class ApiHomeRepository implements HomeRepository {
@@ -72,17 +82,21 @@ class ApiHomeRepository implements HomeRepository {
   @override
   Future<HomeSummary> getSummary(String userId) async {
     final locales = (await _pendientes.forOwner(RecordOwner.paraLectura(userId))).length;
-    final r = await _llamar('El resumen de inicio', () async => (await _api.get('/yo/inicio')) ?? const <String, dynamic>{});
+    final r = await _llamar(
+      'El resumen de inicio',
+      () async => (await _api.get('/yo/inicio')) ?? const <String, dynamic>{},
+    );
     final tecnico = r['tecnico'] as Map<String, dynamic>?;
     return HomeSummary(
       date: DateTime.tryParse(r['fecha'] as String? ?? '') ?? DateTime.now(),
       // Solo si el servidor los envía (bloque `tecnico`); si no, la pantalla muestra «—».
       assignedLots: tecnico == null ? null : _int(tecnico['lotes_asignados']),
       pendingVisits: tecnico == null ? null : _int(tecnico['actividades_pendientes']),
-      nextVisitTime: _hora(_fecha(tecnico?['proxima_actividad'])),
+      nextVisitTime: _proximaActividad(_fecha(tecnico?['proxima_actividad'])),
       lastSync: _fecha(tecnico?['ultima_sincronizacion']),
       unreadNotifications: _int(r['notificaciones_no_leidas']),
       pendingLocal: locales,
+      operationsToDecide: tecnico == null ? null : _int(tecnico['operaciones_por_decidir']),
     );
   }
 
@@ -91,9 +105,11 @@ class ApiHomeRepository implements HomeRepository {
     if (!AppServices.isOnline.value) {
       throw const OfflineException('Sin conexión. Lo registrado sigue guardado en este teléfono.');
     }
-    throw const NotAvailableYet(
-      'El servidor todavía no recibe sincronizaciones. Lo registrado sigue guardado en este teléfono.',
-    );
+    final pendientes = await AppServices.sync.getPending();
+    for (final item in pendientes) {
+      await AppServices.sync.syncItem(item);
+    }
+    return await AppServices.sync.lastSync() ?? DateTime.now();
   }
 }
 
@@ -194,11 +210,12 @@ class ApiReadingsRepository implements ReadingsRepository {
         await _pendientes.remove(p.id);
       }
     }
+    final detalleEspecie = reading.speciesName == null ? '' : ' · ${reading.speciesName}';
     await _pendientes.put(PendingRecord(
       id: reading.id,
       ownerId: dueno,
       kind: PendingKind.lectura,
-      label: '${reading.trapLabel} · ${reading.condition.wasRead ? '${reading.specimens} moscas' : 'no leída'}',
+      label: '${reading.trapLabel} · ${reading.condition.wasRead ? '${reading.specimens} moscas$detalleEspecie' : 'no leída'}',
       observedAt: reading.observedAt,
       payload: reading.toJson(),
       lotId: reading.lotId,
@@ -521,9 +538,15 @@ class ApiPlanningRepository implements PlanningRepository {
   /// Nombre visible del lote → `lote_id` (de `GET /planificaciones/lotes-asignables`).
   final _idLote = <String, String>{};
 
-  Future<List<Planning>> _bandeja(String bandeja) => _llamar('Las planificaciones', () async {
+Future<List<Planning>> _bandeja(String bandeja) => _llamar('Las planificaciones', () async {
         final r = await _api.get('/planificaciones', query: {'bandeja': bandeja});
-        return [for (final p in (r?['items'] as List? ?? const [])) Planning.fromApi(Map<String, dynamic>.from(p as Map))];
+        final lista = <Planning>[];
+        for (final raw in (r?['items'] as List? ?? const [])) {
+          final p = Planning.fromApi(Map<String, dynamic>.from(raw as Map));
+          _idLote.addAll(p.lotIds); // <-- Registra los IDs de lote para que el Técnico pueda reportar
+          lista.add(p);
+        }
+        return lista;
       });
 
   @override
@@ -589,18 +612,31 @@ class ApiPlanningRepository implements PlanningRepository {
         return Planning.fromApi(r ?? const {});
       });
 
-  @override
+@override
   Future<Planning> reportLotResult(String planningId, String lotName,
           {required bool executed, String? justification}) =>
       _llamar('Registrar el resultado del lote', () async {
-        if (!executed && (justification ?? '').trim().isEmpty) {
+        final motivo = justification?.trim();
+        if (!executed && (motivo == null || motivo.isEmpty)) {
           throw const DataException('Escribe por qué no se ejecutó.');
         }
-        final loteId = _idLote[lotName];
+        var loteId = _idLote[lotName];
+        if (loteId == null) {
+          // Si se entró directo al detalle, intenta obtener el detalle desde la API
+          final det = await _api.get('/planificaciones/${Uri.encodeComponent(planningId)}');
+          if (det != null) {
+            final p = Planning.fromApi(det);
+            _idLote.addAll(p.lotIds);
+            loteId = _idLote[lotName];
+          }
+        }
         if (loteId == null) throw const DataException('No se reconoce el lote de esta actividad.');
         final r = await _api.post(
           '/planificaciones/${Uri.encodeComponent(planningId)}/lotes/$loteId/resultado',
-          body: {'plal_estado': executed ? 'ejecutada' : 'no_ejecutada', 'plal_observacion': justification},
+          body: {
+            'plal_estado': executed ? 'ejecutada' : 'no_ejecutada',
+            'plal_observacion': (motivo == null || motivo.isEmpty) ? null : motivo,
+          },
         );
         return Planning.fromApi(r ?? const {});
       });
@@ -628,7 +664,7 @@ class ApiPlanningRepository implements PlanningRepository {
 Reading readingFromApi(Map<String, dynamic> j) {
   final leida = j['lect_leida'] as bool? ?? true;
   final codigo = j['tram_codigo']?.toString() ?? '';
-  return Reading(
+return Reading(
     id: j['lect_registro_id'].toString(),
     trapId: j['tram_id'].toString(),
     trapLabel: codigo.isEmpty ? '' : 'ICA-${codigo.split('-').last.padLeft(3, '0')}',
@@ -638,6 +674,8 @@ Reading readingFromApi(Map<String, dynamic> j) {
     condition: !leida
         ? TrapCondition.noEncontrada
         : (_int(j['cond_id']) == 2 ? TrapCondition.danada : TrapCondition.buenEstado),
+    speciesId: j['espm_id'] == null ? null : _int(j['espm_id']),
+    speciesName: j['especie'] as String?,
     bodyChangeDate: _fecha(j['lect_fecha_cambio_cuerpo']),
     attractantChangeDate: _fecha(j['lect_fecha_cambio_atrayente']),
     observations: (j['lect_observaciones'] ?? j['lect_justificacion']) as String?,
