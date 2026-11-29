@@ -23,6 +23,52 @@ class PlanningDetailScreen extends StatefulWidget {
 class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
   bool _downloading = false;
   final _ctrl = PlanningInboxController.instance;
+  Future<void>? _detailRequest;
+
+  bool get _esTecnico => AppServices.session.value?.role == UserRole.tecnico;
+
+  @override
+  void initState() {
+    super.initState();
+    _requestDetail();
+  }
+
+  @override
+  void didUpdateWidget(covariant PlanningDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.planningId != widget.planningId) _requestDetail();
+  }
+
+  void _requestDetail() {
+    _detailRequest = _esTecnico ? _ctrl.loadDetail(widget.planningId) : null;
+  }
+
+  Widget _detailBody({required WidgetBuilder builder}) {
+    return FutureBuilder<void>(
+      future: _detailRequest,
+      builder: (context, snapshot) {
+        // El resumen de bandeja no trae los resultados por lote.
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return EmptyState(
+            icon: Icons.error_outline,
+            title: 'No se pudo cargar el detalle',
+            message: 'Intenta de nuevo para consultar los resultados por lote.',
+            action: SecondaryButton(
+              label: 'Reintentar',
+              onPressed: () => setState(_requestDetail),
+            ),
+          );
+        }
+        return ListenableBuilder(
+          listenable: _ctrl,
+          builder: (context, _) => builder(context),
+        );
+      },
+    );
+  }
 
   Future<void> _download(Planning p) async {
     if (_downloading) return;
@@ -30,7 +76,10 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
     try {
       await PdfService.instance.downloadInstructions(p);
     } catch (_) {
-      if (mounted) AppMessenger.error('No se pudo preparar el documento', message: 'Intenta de nuevo.');
+      if (mounted) {
+        AppMessenger.error('No se pudo preparar el documento',
+            message: 'Intenta de nuevo.');
+      }
     } finally {
       _downloading = false;
     }
@@ -40,14 +89,16 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
     final ok = await showAppConfirmDialog(
       context,
       title: 'Aceptar planificación',
-      message: '¿Confirmas que aceptas "${p.activity}" para el ${Fmt.date(p.startDate)}?',
+      message:
+          '¿Confirmas que aceptas "${p.activity}" para el ${Fmt.date(p.startDate)}?',
       confirmLabel: 'Aceptar',
     );
     if (!ok || !mounted) return;
     final hecho = await _ctrl.accept(p.id);
     if (!mounted) return;
     if (hecho) {
-      AppMessenger.success('Planificación aceptada', message: 'Ya aparece como aceptada en tu lista.');
+      AppMessenger.success('Planificación aceptada',
+          message: 'Ya aparece como aceptada en tu lista.');
     } else {
       AppMessenger.error('No se pudo aceptar', message: _ctrl.error);
     }
@@ -55,21 +106,20 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final esTecnico = AppServices.session.value?.role == UserRole.tecnico;
-
     return Scaffold(
       backgroundColor: AppColors.surface,
       appBar: const SimpleAppBar(title: 'Detalles de asignación'),
-      body: ListenableBuilder(
-        listenable: _ctrl,
-        builder: (context, _) {
+      body: _detailBody(
+        builder: (context) {
           final p = _ctrl.byId(widget.planningId);
           if (p == null) {
             return EmptyState(
               icon: Icons.help_outline,
               title: 'Planificación no encontrada',
               message: 'Es posible que ya no esté disponible.',
-              action: SecondaryButton(label: 'Volver', onPressed: () => Navigator.of(context).pop()),
+              action: SecondaryButton(
+                  label: 'Volver',
+                  onPressed: () => Navigator.of(context).pop()),
             );
           }
 
@@ -85,8 +135,11 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                       Container(
                         width: 40,
                         height: 40,
-                        decoration: const BoxDecoration(color: AppColors.primaryDark, shape: BoxShape.circle),
-                        child: const Icon(Icons.eco_outlined, color: Colors.white, size: 20),
+                        decoration: const BoxDecoration(
+                            color: AppColors.primaryDark,
+                            shape: BoxShape.circle),
+                        child: const Icon(Icons.eco_outlined,
+                            color: Colors.white, size: 20),
                       ),
                       const SizedBox(width: AppSpacing.md),
                       Expanded(
@@ -107,18 +160,23 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                 // --- Datos ---
                 InfoTableCard(rows: [
                   InfoRowData('Fecha', value: Fmt.date(p.startDate)),
-                  if (p.endDate != null) InfoRowData('Finaliza', value: Fmt.date(p.endDate!)),
-                  if (p.durationDays != null) InfoRowData('Duración', value: '${p.durationDays} días'),
+                  if (p.endDate != null)
+                    InfoRowData('Finaliza', value: Fmt.date(p.endDate!)),
+                  if (p.durationDays != null)
+                    InfoRowData('Duración', value: '${p.durationDays} días'),
                   if (p.scheduleFrom != null)
-                    InfoRowData('Horario', value: '${p.scheduleFrom} – ${p.scheduleTo ?? ''}'),
-                  if (p.lotNames.isNotEmpty) InfoRowData('Lotes', value: p.lotNames.join(', ')),
+                    InfoRowData('Horario',
+                        value: '${p.scheduleFrom} – ${p.scheduleTo ?? ''}'),
+                  if (p.lotNames.isNotEmpty)
+                    InfoRowData('Lotes', value: p.lotNames.join(', ')),
                   InfoRowData('Enviada por', value: p.createdByName),
                   if (p.respondedAt != null)
                     InfoRowData('Respondida', value: Fmt.date(p.respondedAt!)),
                 ]),
 
                 // --- Motivo del rechazo, si aplica ---
-                if (p.status == PlanningStatus.rechazada && p.rejectionReason != null) ...[
+                if (p.status == PlanningStatus.rechazada &&
+                    p.rejectionReason != null) ...[
                   const SizedBox(height: AppSpacing.lg),
                   AlertBanner(
                     title: 'Rechazaste esta planificación',
@@ -126,12 +184,13 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                   ),
                 ],
 
-                // --- Resultado por lote (solo Técnico) ---
-                if (p.target == PlanningTarget.tecnico && p.lotNames.isNotEmpty) ...[
+                // Cada tarjeta reúne el estado, la justificación y la acción del lote.
+                if (p.target == PlanningTarget.tecnico &&
+                    p.lotNames.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.lg),
                   const SectionTitle('Resultado por lote'),
                   const SizedBox(height: AppSpacing.sm),
-                  for (final n in p.lotNames) ...[
+                  for (final lot in p.assignedLots) ...[
                     AppCard(
                       padding: const EdgeInsets.all(AppSpacing.md),
                       child: Column(
@@ -139,23 +198,29 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                         children: [
                           Row(
                             children: [
-                              Expanded(child: Text(n, style: AppText.h3)),
-                              Text(p.resultOf(n).label, style: AppText.caption),
+                              Expanded(
+                                  child: Text(lot.label, style: AppText.h3)),
+                              Text(lot.result.label, style: AppText.caption),
                             ],
                           ),
-                          if (p.lotJustifications[n] != null && p.lotJustifications[n]!.isNotEmpty) ...[
+                          if (lot.justification?.isNotEmpty == true) ...[
                             const SizedBox(height: 6),
-                            Text(p.lotJustifications[n]!, style: AppText.bodySm),
+                            Text(lot.justification!, style: AppText.bodySm),
                           ],
-                          if (esTecnico &&
+                          if (_esTecnico &&
                               p.status == PlanningStatus.pendiente &&
-                              p.resultOf(n) == LotResult.pendiente) ...[
+                              lot.result == LotResult.pendiente &&
+                              lot.id != null) ...[
                             const SizedBox(height: AppSpacing.md),
                             SecondaryButton(
                               label: 'Informar resultado',
                               onPressed: () => Navigator.of(context).pushNamed(
                                 AppRoutes.planningReportResult,
-                                arguments: ReportLotResultArgs(planningId: p.id, lotName: n),
+                                arguments: ReportLotResultArgs(
+                                  planningId: p.id,
+                                  lotName: lot.label,
+                                  lotId: lot.id,
+                                ),
                               ),
                             ),
                           ],
@@ -176,7 +241,8 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                       ? null
                       : () => Navigator.of(context)
                           .pushNamed(AppRoutes.documentViewer, arguments: p),
-                  onDownload: p.doc == null || !PdfService.instance.canDownloadInstructions(p)
+                  onDownload: p.doc == null ||
+                          !PdfService.instance.canDownloadInstructions(p)
                       ? null
                       : () => _download(p),
                 ),
@@ -213,7 +279,8 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                   AlertBanner(
                     type: AlertType.info,
                     title: 'Ya respondiste esta planificación',
-                    message: 'Su estado es "${p.status.label}" y no se puede cambiar desde la app.',
+                    message:
+                        'Su estado es "${p.status.label}" y no se puede cambiar desde la app.',
                   ),
                 ],
               ],
@@ -225,7 +292,9 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
         listenable: _ctrl,
         builder: (context, _) {
           final p = _ctrl.byId(widget.planningId);
-          if (p == null || !p.recipientCanRespond) return const SizedBox.shrink();
+          if (p == null || !p.recipientCanRespond) {
+            return const SizedBox.shrink();
+          }
           return BottomActions(children: [
             Row(
               children: [
@@ -234,7 +303,9 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                     label: 'Rechazar',
                     onPressed: _ctrl.responding
                         ? null
-                        : () => Navigator.of(context).pushNamed(AppRoutes.planningReject, arguments: p.id),
+                        : () => Navigator.of(context).pushNamed(
+                            AppRoutes.planningReject,
+                            arguments: p.id),
                   ),
                 ),
                 const SizedBox(width: AppSpacing.md),

@@ -6,9 +6,14 @@ import '../../shared/shared.dart';
 import 'planning_inbox_controller.dart';
 
 class ReportLotResultArgs {
-  const ReportLotResultArgs({required this.planningId, required this.lotName});
+  const ReportLotResultArgs({
+    required this.planningId,
+    required this.lotName,
+    this.lotId,
+  });
   final String planningId;
   final String lotName;
+  final String? lotId;
 }
 
 /// Pantalla para que el TÉCNICO informe el resultado de su actividad en un lote
@@ -59,6 +64,7 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
       widget.args.lotName,
       executed: _isExecuted,
       justification: obs.isEmpty ? null : obs,
+      lotId: widget.args.lotId,
     );
 
     if (!mounted) return;
@@ -69,7 +75,8 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
       );
       Navigator.of(context).pop();
     } else {
-      AppMessenger.error('No se pudo informar el resultado', message: _ctrl.error);
+      AppMessenger.error('No se pudo informar el resultado',
+          message: _ctrl.error);
     }
   }
 
@@ -80,8 +87,10 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
     return ListenableBuilder(
       listenable: Listenable.merge([_obsCtrl]),
       builder: (context, _) => DiscardChangesGuard(
-        hasChanges: _obsCtrl.text.trim().isNotEmpty || _result != LotResult.ejecutada,
-        message: 'Los datos ingresados se perderán y el lote seguirá pendiente.',
+        hasChanges:
+            _obsCtrl.text.trim().isNotEmpty || _result != LotResult.ejecutada,
+        message:
+            'Los datos ingresados se perderán y el lote seguirá pendiente.',
         child: Scaffold(
           backgroundColor: AppColors.surface,
           appBar: const SimpleAppBar(title: 'Informar resultado'),
@@ -108,7 +117,8 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
                       InfoRowData('Actividad', value: p.activity),
                       InfoRowData('Lote', value: widget.args.lotName),
                       InfoRowData('Fecha', value: Fmt.date(p.startDate)),
-                      InfoRowData('Estado', trailing: PlanningStatusBadge(p.status)),
+                      InfoRowData('Estado',
+                          trailing: PlanningStatusBadge(p.status)),
                     ]),
                   ],
                   const SizedBox(height: AppSpacing.lg),
@@ -124,7 +134,9 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
                   ),
                   const SizedBox(height: AppSpacing.md),
                   AppTextField(
-                    label: _isExecuted ? 'Observaciones (opcional)' : 'Justificación *',
+                    label: _isExecuted
+                        ? 'Observaciones (opcional)'
+                        : 'Justificación *',
                     controller: _obsCtrl,
                     hint: _isExecuted
                         ? 'Notas sobre la ejecución (opcional)'
@@ -151,7 +163,8 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
               ),
               SecondaryButton(
                 label: 'Cancelar',
-                onPressed: _ctrl.responding ? null : () => Navigator.of(context).pop(),
+                onPressed:
+                    _ctrl.responding ? null : () => Navigator.of(context).pop(),
               ),
             ]),
           ),

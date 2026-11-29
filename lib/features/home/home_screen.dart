@@ -141,9 +141,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       NavActionCard(
                         icon: Icons.location_on,
                         title: 'Mis Lotes Asignados',
-                        subtitle: 'Consulte y gestione los lotes asignados a su usuario',
+                        subtitle:
+                            'Consulte y gestione los lotes asignados a su usuario',
                         onTap: widget.onOpenLots ??
-                            () => Navigator.of(context).pushNamed(AppRoutes.lots),
+                            () =>
+                                Navigator.of(context).pushNamed(AppRoutes.lots),
                       ),
                       const SizedBox(height: AppSpacing.md),
                       const PlanningInboxCard(
@@ -190,7 +192,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                   imagePath: 'assets/images/stat_lotes.png',
                                   fallbackIcon: Icons.park_outlined,
                                   onTap: widget.onOpenLots ??
-                                      () => Navigator.of(context).pushNamed(AppRoutes.lots),
+                                      () => Navigator.of(context)
+                                          .pushNamed(AppRoutes.lots),
                                 ),
                               ),
                               const SizedBox(width: AppSpacing.md),
@@ -199,11 +202,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                   value: '${snap.data!.pendingVisits ?? '—'}',
                                   label: 'Pendiente de visita',
                                   caption: snap.data!.nextVisitTime,
+                                  // Abre los lotes asignados filtrados en «Pendientes».
                                   onTap: () => Navigator.of(context).pushNamed(
                                     AppRoutes.lots,
                                     arguments: LotsFilter.pendientes,
                                   ),
-                                  imagePath: 'assets/images/stat_pendientes.png',
+                                  imagePath:
+                                      'assets/images/stat_pendientes.png',
                                   fallbackIcon: Icons.fact_check_outlined,
                                 ),
                               ),
@@ -214,16 +219,21 @@ class _HomeScreenState extends State<HomeScreen> {
                           const SizedBox(height: AppSpacing.md),
                           NavActionCard(
                             icon: Icons.rule_folder_outlined,
-                            title: '$toDecide operación${toDecide == 1 ? '' : 'es'} por decidir',
-                            subtitle: 'Tienes envíos en revisión o rechazados por resolver.',
+                            title:
+                                '$toDecide operación${toDecide == 1 ? '' : 'es'} por decidir',
+                            subtitle:
+                                'Tienes envíos en revisión o rechazados por resolver.',
                             onTap: widget.onOpenSync ??
-                                () => Navigator.of(context).pushNamed(AppRoutes.sync),
+                                () => Navigator.of(context)
+                                    .pushNamed(AppRoutes.sync),
                           ),
                         ],
                         const SizedBox(height: AppSpacing.xl),
                         Center(
                           child: SyncStatusCard(
-                            title: _syncing ? 'Sincronizando...' : 'Última sincronización',
+                            title: _syncing
+                                ? 'Sincronizando...'
+                                : 'Última sincronización',
                             subtitle: [
                               snap.data!.lastSync == null
                                   ? 'Ninguna confirmada por el servidor'
@@ -261,8 +271,18 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 const _months = [
-  'ene', 'feb', 'mar', 'abr', 'may', 'jun',
-  'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
 ];
 
 String _formatDate(DateTime d) =>

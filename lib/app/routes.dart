@@ -23,6 +23,7 @@ import '../features/auth/access_context_screen.dart';
 import '../features/auth/login_screen.dart';
 import '../features/auth/recover_password_screen.dart';
 import '../features/history/history_screen.dart';
+import '../features/history/visit_detail_screen.dart';
 import '../features/lots/lot_detail_screen.dart';
 import '../features/lots/lots_screen.dart';
 import '../features/producer/harvest_saved_screen.dart';
@@ -39,16 +40,15 @@ import '../features/shell/main_shell.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/sync/sync_screen.dart';
 import '../features/traps/identify_trap_screen.dart';
-import '../features/planning/report_lot_result_screen.dart';
 import '../features/traps/scan_trap_screen.dart';
 import '../features/traps/trap_identified_screen.dart';
 import '../features/planning/document_viewer_screen.dart';
 import '../features/planning/planning_detail_screen.dart';
 import '../features/planning/planning_list_screen.dart';
 import '../features/planning/reject_planning_screen.dart';
+import '../features/planning/report_lot_result_screen.dart';
 import '../features/visit/finish_lot_screen.dart';
 import '../features/visit/finish_visit_screen.dart';
-
 
 /// Rutas con nombre (sirven igual para la versión web).
 /// Para agregar una pantalla: constante + caso en [onGenerateRoute] + rol en [_roleOf].
@@ -66,16 +66,21 @@ class AppRoutes {
   static const home = '/home';
   static const lots = '/lots'; // arguments: LotsFilter? (filtro inicial)
   static const lotDetail = '/lots/detail'; // arguments: String lotId
-  static const identifyTrap = '/trap/identify'; // arguments: String? código inicial
+  static const lotsSummary = '/lots/summary'; // arguments: String lotId
+  static const identifyTrap =
+      '/trap/identify'; // arguments: String? código inicial
   static const scanTrap = '/trap/scan';
   static const trapIdentified = '/trap/identified'; // arguments: TrapLookup
   static const registerReading = '/reading'; // arguments: Trap
-  static const evidence = '/reading/evidence'; // arguments: PhotoFile → devuelve EvidenceResult
+  static const evidence =
+      '/reading/evidence'; // arguments: PhotoFile → devuelve EvidenceResult
   static const finishLot = '/visit/finish-lot';
   static const finishVisit = '/visit/finish';
   static const sync = '/sync';
   static const history = '/history';
-  static const profilePhoto = '/profile/photo'; // arguments: PhotoFile → devuelve ProfilePhotoResult
+  static const visitDetail = '/history/detail'; // arguments: String visitId
+  static const profilePhoto =
+      '/profile/photo'; // arguments: PhotoFile → devuelve ProfilePhotoResult
   static const profileNotifications = '/profile/notifications';
   static const notifications = '/notifications';
 
@@ -83,32 +88,43 @@ class AppRoutes {
   static const producerHome = '/producer';
   static const producerApplication = '/producer/application';
   static const producerHarvest = '/producer/harvest';
-  static const producerHarvestDone = '/producer/harvest/done'; // arguments: HarvestReport
+  static const producerHarvestDone =
+      '/producer/harvest/done'; // arguments: HarvestReport
   static const producerSync = '/producer/sync';
 
   // ---------- Planificaciones (las recibe el técnico o el productor) ----------
   static const planningList = '/plannings';
-  static const planningDetail = '/plannings/detail'; // arguments: String planningId
-  static const planningReject = '/plannings/reject'; // arguments: String planningId
+  static const planningDetail =
+      '/plannings/detail'; // arguments: String planningId
+  static const planningReject =
+      '/plannings/reject'; // arguments: String planningId
   static const documentViewer = '/plannings/document'; // arguments: Planning
-  static const planningReportResult = '/plannings/report-result'; // arguments: ReportLotResultArgs
+  static const planningReportResult =
+      '/plannings/report-result'; // arguments: ReportLotResultArgs
 
   // ---------- Agrónomo ----------
   static const agronomistHome = '/agronomist';
   static const agroRecords = '/agronomist/records';
-  static const agroRecordReview = '/agronomist/records/review'; // arguments: String recordId
-  static const agroRecordLots = '/agronomist/records/lots'; // arguments: String recordId
-  static const agroRecordTraps = '/agronomist/records/traps'; // arguments: String lotId
-  static const agroRecordReading = '/agronomist/records/reading'; // arguments: String trapId
+  static const agroRecordReview =
+      '/agronomist/records/review'; // arguments: String recordId
+  static const agroRecordLots =
+      '/agronomist/records/lots'; // arguments: String recordId
+  static const agroRecordTraps =
+      '/agronomist/records/traps'; // arguments: String lotId
+  static const agroRecordReading =
+      '/agronomist/records/reading'; // arguments: String trapId
   static const agroLotInfo = '/agronomist/lot';
   static const agroLotSummary = '/agronomist/lot/summary';
   static const agroConfig = '/agronomist/config';
   static const agroPlanningHub = '/agronomist/planning';
-  static const agroPlanningTarget = '/agronomist/planning/target'; // arguments: PlanningTarget
+  static const agroPlanningTarget =
+      '/agronomist/planning/target'; // arguments: PlanningTarget
   /// arguments: PlanningTarget (nueva desde cero) o Planning (nueva a partir de una rechazada)
   static const agroNewPlanning = '/agronomist/planning/new';
-  static const agroMyPlannings = '/agronomist/planning/mine'; // arguments: PlanningTarget? (filtro)
-  static const agroPlanningDetail = '/agronomist/planning/detail'; // arguments: String planningId
+  static const agroMyPlannings =
+      '/agronomist/planning/mine'; // arguments: PlanningTarget? (filtro)
+  static const agroPlanningDetail =
+      '/agronomist/planning/detail'; // arguments: String planningId
 
   /// Inicio de cada rol. null = el rol aún no tiene vistas en esta app.
   static String? homeFor(UserRole role) => switch (role) {
@@ -135,9 +151,22 @@ class AppRoutes {
     return null;
   }
 
-static const _tecnicoRoutes = {
-    home, lots, lotDetail, identifyTrap, scanTrap, trapIdentified, registerReading,
-    evidence, finishLot, finishVisit, sync, history, planningReportResult,
+  static const _tecnicoRoutes = {
+    home,
+    lots,
+    lotDetail,
+    lotsSummary,
+    identifyTrap,
+    scanTrap,
+    trapIdentified,
+    registerReading,
+    evidence,
+    finishLot,
+    finishVisit,
+    sync,
+    history,
+    visitDetail,
+    planningReportResult,
   };
 
   /// Rutas de más de un rol: hay que tener sesión con un rol conocido.
@@ -169,18 +198,29 @@ static const _tecnicoRoutes = {
       // Técnico
       home => const MainShell(),
       lots => LotsScreen(
-          initialFilter: s.arguments is LotsFilter ? s.arguments! as LotsFilter : LotsFilter.todos),
-      lotDetail when s.arguments is String => LotDetailScreen(lotId: s.arguments! as String),
+          initialFilter: s.arguments is LotsFilter
+              ? s.arguments! as LotsFilter
+              : LotsFilter.todos),
+      lotDetail when s.arguments is String =>
+        LotDetailScreen(lotId: s.arguments! as String),
+      lotsSummary when s.arguments is String =>
+        LotSummaryScreen(lotId: s.arguments! as String),
       identifyTrap => IdentifyTrapScreen(initialCode: s.arguments as String?),
       scanTrap => const ScanTrapScreen(),
-      trapIdentified when s.arguments is TrapLookup => TrapIdentifiedScreen(lookup: s.arguments! as TrapLookup),
-      registerReading when s.arguments is Trap => RegisterReadingScreen(trap: s.arguments! as Trap),
-      evidence when s.arguments is PhotoFile => EvidenceScreen(photo: s.arguments! as PhotoFile),
+      trapIdentified when s.arguments is TrapLookup =>
+        TrapIdentifiedScreen(lookup: s.arguments! as TrapLookup),
+      registerReading when s.arguments is Trap =>
+        RegisterReadingScreen(trap: s.arguments! as Trap),
+      evidence when s.arguments is PhotoFile =>
+        EvidenceScreen(photo: s.arguments! as PhotoFile),
       finishLot => const FinishLotScreen(),
       finishVisit => const FinishVisitScreen(),
       sync => const SyncScreen(),
       history => const HistoryScreen(),
-      profilePhoto when s.arguments is PhotoFile => ProfilePhotoScreen(photo: s.arguments! as PhotoFile),
+      visitDetail when s.arguments is String =>
+        VisitDetailScreen(visitId: s.arguments! as String),
+      profilePhoto when s.arguments is PhotoFile =>
+        ProfilePhotoScreen(photo: s.arguments! as PhotoFile),
       profileNotifications => const NotificationSettingsScreen(),
       notifications => const NotificationsScreen(),
       // Productor
@@ -192,7 +232,8 @@ static const _tecnicoRoutes = {
       producerSync => const ProducerSyncScreen(),
       // Planificaciones recibidas (técnico y productor)
       planningList => PlanningListScreen(
-          title: role == UserRole.productor ? 'Planificaciones' : 'Asignaciones',
+          title:
+              role == UserRole.productor ? 'Planificaciones' : 'Asignaciones',
           subtitle: role == UserRole.productor
               ? 'Planeaciones que te envió el agrónomo'
               : 'Lotes y fechas que te asignó el agrónomo',
@@ -228,7 +269,8 @@ static const _tecnicoRoutes = {
         ),
       agroNewPlanning when s.arguments is PlanningTarget =>
         NewPlanningWizardScreen(target: s.arguments! as PlanningTarget),
-      agroMyPlannings => MyPlanningsScreen(target: s.arguments as PlanningTarget?),
+      agroMyPlannings =>
+        MyPlanningsScreen(target: s.arguments as PlanningTarget?),
       agroPlanningDetail when s.arguments is String =>
         CreatedPlanningDetailScreen(planningId: s.arguments! as String),
       _ => null,

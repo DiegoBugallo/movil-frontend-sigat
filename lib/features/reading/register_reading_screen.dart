@@ -74,7 +74,9 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
       );
       if (choice == null || !mounted) return;
 
-      final source = choice == PhotoSourceChoice.camara ? PhotoSource.camara : PhotoSource.galeria;
+      final source = choice == PhotoSourceChoice.camara
+          ? PhotoSource.camara
+          : PhotoSource.galeria;
       PhotoFile? photo;
       try {
         photo = await PhotoService.instance.pick(source);
@@ -85,7 +87,8 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
       }
       if (photo == null || !mounted) return;
 
-      final result = await Navigator.of(context).pushNamed(AppRoutes.evidence, arguments: photo);
+      final result = await Navigator.of(context)
+          .pushNamed(AppRoutes.evidence, arguments: photo);
       if (!mounted) return;
       if (result is EvidenceResult) {
         if (result.changeSource) continue;
@@ -102,7 +105,8 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
     final ok = await showAppConfirmDialog(
       context,
       title: 'Quitar evidencia',
-      message: 'Se descartará esta fotografía. Los demás datos del formulario se conservan.',
+      message:
+          'Se descartará esta fotografía. Los demás datos del formulario se conservan.',
       confirmLabel: 'Quitar',
       destructive: true,
     );
@@ -131,19 +135,15 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
 
     final coherenceError = _validateSpeciesCoherence();
     if (coherenceError != null) {
-      AppMessenger.error('Revisa la especie seleccionada', message: coherenceError);
+      AppMessenger.error('Revisa la especie seleccionada',
+          message: coherenceError);
       return;
     }
 
     setState(() => _saving = true);
     final visit = VisitController.instance;
-    final observedAt = DateTime(
-      _observedDate.year,
-      _observedDate.month,
-      _observedDate.day,
-      _openedAt.hour,
-      _openedAt.minute,
-    );
+    final observedAt = DateTime(_observedDate.year, _observedDate.month,
+        _observedDate.day, _openedAt.hour, _openedAt.minute);
     final readingId = 'r-${DateTime.now().microsecondsSinceEpoch}';
     final evidencias = [
       for (final e in _evidence)
@@ -164,13 +164,15 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
         trapLabel: widget.trap.label,
         lotId: widget.trap.lotId,
         observedAt: observedAt,
-        specimens: !_condition.wasRead ? 0 : (int.tryParse(_specimensCtrl.text) ?? 0),
+        specimens: _condition.wasRead ? int.parse(_specimensCtrl.text) : 0,
         condition: _condition,
         speciesId: hasSpecies ? _selectedSpecies.id : null,
         speciesName: hasSpecies ? _selectedSpecies.name : null,
+        visitId: visit.visiIdParaLote(widget.trap.lotId),
         bodyChangeDate: _bodyChange,
         attractantChangeDate: _attractantChange,
-        observations: _obsCtrl.text.trim().isEmpty ? null : _obsCtrl.text.trim(),
+        observations:
+            _obsCtrl.text.trim().isEmpty ? null : _obsCtrl.text.trim(),
         evidence: evidencias,
       ));
       if (!mounted) return;
@@ -183,7 +185,8 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      AppMessenger.error('No se pudo guardar la lectura', message: 'Revisa los datos e intenta de nuevo.');
+      AppMessenger.error('No se pudo guardar la lectura',
+          message: 'Revisa los datos e intenta de nuevo.');
     }
   }
 
@@ -204,7 +207,8 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
                 _attractantChange != null),
         message: 'La lectura y las evidencias que adjuntaste no se guardarán.',
         child: Scaffold(
-          appBar: const SimpleAppBar(title: 'Registrar lectura', actions: [LocalStorageBadge()]),
+          appBar: const SimpleAppBar(
+              title: 'Registrar lectura', actions: [LocalStorageBadge()]),
           body: Form(
             key: _formKey,
             child: ListView(
@@ -212,7 +216,9 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
               children: [
                 TrapHeaderCard(
                   code: widget.trap.label,
-                  subtitle: lot == null ? widget.trap.icaCode : '${lot.name} · ${lot.crop}',
+                  subtitle: lot == null
+                      ? widget.trap.icaCode
+                      : '${lot.name} · ${lot.crop}',
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 Row(
@@ -223,11 +229,17 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
                         label: 'Fecha de observación',
                         value: _observedDate,
                         lastDate: DateTime.now(),
-                        onChanged: (d) => setState(() => _observedDate = d ?? DateTime.now()),
+                        onChanged: (d) =>
+                            setState(() => _observedDate = d ?? DateTime.now()),
                       ),
                     ),
                     const SizedBox(width: 12),
-                    Expanded(child: ReadOnlyField(label: 'Hora (automática)', value: Fmt.time(_openedAt))),
+                    Expanded(
+                      child: ReadOnlyField(
+                        label: 'Hora (automática)',
+                        value: Fmt.time(_openedAt),
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -256,7 +268,9 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
                   enabled: !_saved && _condition.wasRead,
                   validator: (v) {
                     if (!_condition.wasRead) return null;
-                    if (v == null || v.isEmpty) return 'Ingresa el número de especímenes (0 si no hay)';
+                    if (v == null || v.isEmpty) {
+                      return 'Ingresa el número de especímenes (0 si no hay)';
+                    }
                     if (int.tryParse(v) == null) return 'Solo números enteros';
                     if (int.parse(v) < 0) return 'No puede ser negativo';
                     return null;
@@ -297,7 +311,9 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
                 ),
                 const SizedBox(height: AppSpacing.md),
                 AppTextField(
-                  label: !_condition.wasRead ? 'Justificación de no lectura *' : 'Observaciones',
+                  label: !_condition.wasRead
+                      ? 'Justificación de no lectura *'
+                      : 'Observaciones',
                   controller: _obsCtrl,
                   hint: !_condition.wasRead
                       ? 'Explica por qué no se pudo leer (obligatorio)'
@@ -305,7 +321,8 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
                   maxLines: 2,
                   enabled: !_saved,
                   validator: (v) {
-                    if (!_condition.wasRead && (v == null || v.trim().isEmpty)) {
+                    if (!_condition.wasRead &&
+                        (v == null || v.trim().isEmpty)) {
                       return 'Debes ingresar el motivo por el cual no se leyó la trampa';
                     }
                     return null;
@@ -335,7 +352,8 @@ class _RegisterReadingScreenState extends State<RegisterReadingScreen> {
                           padding: EdgeInsets.only(top: AppSpacing.lg),
                           child: AlertBanner(
                             type: AlertType.info,
-                            title: 'Sin conexión — los datos se guardarán en el dispositivo.',
+                            title:
+                                'Sin conexión — los datos se guardarán en el dispositivo.',
                           ),
                         ),
                 ),
@@ -381,16 +399,22 @@ class _EvidenceThumb extends StatelessWidget {
             width: 84,
             height: 84,
             child: evidence.bytes == null
-                ? const ColoredBox(color: AppColors.surface, child: Icon(Icons.image_outlined))
-                : Image.memory(evidence.bytes!, fit: BoxFit.cover, gaplessPlayback: true),
+                ? const ColoredBox(
+                    color: AppColors.surface, child: Icon(Icons.image_outlined))
+                : Image.memory(evidence.bytes!,
+                    fit: BoxFit.cover, gaplessPlayback: true),
           ),
         ),
         Positioned(
           left: 2,
           bottom: 2,
           child: RecordStatusBadge(
-            evidence.uploadStatus == UploadStatus.uploaded ? RecordStatus.enviado : RecordStatus.local,
-            label: evidence.uploadStatus == UploadStatus.uploaded ? 'Enviada' : 'En equipo',
+            evidence.uploadStatus == UploadStatus.uploaded
+                ? RecordStatus.enviado
+                : RecordStatus.local,
+            label: evidence.uploadStatus == UploadStatus.uploaded
+                ? 'Enviada'
+                : 'En equipo',
           ),
         ),
         if (onRemove != null)

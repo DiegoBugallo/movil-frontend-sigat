@@ -47,7 +47,8 @@ class SpeciesCatalogService {
   Future<void> _saveCache(List<FlySpecies> items) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_cacheKey, jsonEncode([for (final s in items) s.toJson()]));
+      await prefs.setString(
+          _cacheKey, jsonEncode([for (final s in items) s.toJson()]));
     } catch (_) {}
   }
 
