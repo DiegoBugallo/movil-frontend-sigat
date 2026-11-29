@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vigilancia_durazno/data/local/offline_database.dart';
 import 'package:vigilancia_durazno/data/local/pending_store.dart';
 
-/// La cola de pendientes SOBREVIVE a cerrar la app (shared_preferences).
+import 'support/offline_database_de_prueba.dart';
+
+/// La cola de pendientes sobrevive a cerrar la app (SQLite cifrado).
 void main() {
   PendingRecord registro(String id, {String owner = '5'}) => PendingRecord(
         id: id,
@@ -18,15 +21,24 @@ void main() {
 
   test('lo guardado se lee desde otra instancia (como al reabrir la app)',
       () async {
-    await SharedPrefsPendingStore().put(registro('a'));
-    final leidos = await SharedPrefsPendingStore().forOwner('5');
+    final (db, file) = await baseOfflineDePrueba();
+    await SqlitePendingStore(database: db).put(registro('a'));
+    final revision = (await SqlitePendingStore(database: db).forOwner('5'))
+        .single
+        .toJson()['revision'];
+    await db.close();
+    final reopened = OfflineDatabase(path: () async => file.path);
+    addTearDown(reopened.close);
+    final leidos = await SqlitePendingStore(database: reopened).forOwner('5');
+    expect(leidos.single.toJson()['revision'], revision);
     expect(leidos.single.id, 'a');
     expect(leidos.single.kind, PendingKind.lectura);
     expect(leidos.single.payload['trap_id'], '1');
   });
 
   test('reemplaza por id y solo se quita explícitamente', () async {
-    final s = SharedPrefsPendingStore();
+    final (db, _) = await baseOfflineDePrueba();
+    final s = SqlitePendingStore(database: db);
     await s.put(registro('a'));
     await s.put(registro('a').withError('Sin conexión.'));
     expect((await s.forOwner('5')).single.lastError, 'Sin conexión.');
@@ -35,13 +47,20 @@ void main() {
   });
 
   for (final persistente in [false, true]) {
-    group(persistente ? 'SharedPreferences' : 'Memoria', () {
+    group(persistente ? 'SQLite cifrado' : 'Memoria', () {
       late PendingStore cola;
       late PendingStore sincronizacion;
 
-      setUp(() {
-        cola = persistente ? SharedPrefsPendingStore() : InMemoryPendingStore();
-        sincronizacion = persistente ? SharedPrefsPendingStore() : cola;
+      setUp(() async {
+        if (persistente) {
+          final (db, file) = await baseOfflineDePrueba();
+          final other = OfflineDatabase(path: () async => file.path);
+          addTearDown(other.close);
+          cola = SqlitePendingStore(database: db);
+          sincronizacion = SqlitePendingStore(database: other);
+        } else {
+          cola = sincronizacion = InMemoryPendingStore();
+        }
       });
 
       test('una respuesta vieja no toca una captura nueva con el mismo id',
@@ -95,10 +114,11 @@ void main() {
   test('un valor dañado no bloquea la app y se conserva aparte', () async {
     SharedPreferences.setMockInitialValues(
         {'sigat.pendientes.v1': '{no es json'});
-    expect(await SharedPrefsPendingStore().forOwner('5'), isEmpty);
+    final (db, _) = await baseOfflineDePrueba();
+    expect(await SqlitePendingStore(database: db).forOwner('5'), isEmpty);
+    expect(await db.read('quarantine.sigat.pendientes.v1'), '{no es json');
     final prefs = await SharedPreferences.getInstance();
-    expect(
-        prefs.getKeys().any((k) => k.startsWith('sigat.pendientes.v1.danado.')),
-        isTrue);
+    await prefs.reload();
+    expect(prefs.getKeys(), isEmpty);
   });
 }

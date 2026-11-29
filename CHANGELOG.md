@@ -6,6 +6,17 @@ Registro de cambios del código de la app Flutter. **El backend tiene su propio 
 El detalle de cada PR (diff, pruebas, capturas) vive en GitHub. Aquí queda la rationale de
 nivel sprint y los pendientes, no los comentarios de una línea.
 
+## Sprint 4 · Contrato
+
+- `lib/contracts/openapi.json` se copió desde `backend-sigat/contracts/openapi.json` de la rama `feature/sprint4-backend-especie-inicio-planificacion`; ambas copias coinciden en contenido JSON. Corrige la descripción desactualizada de `/yo/inicio`, que aún decía que los bloques llegarían nulos.
+
+## Sprint 4 · Base local cifrada
+
+- La cola, el paquete de campo, las cachés de lote, visita y especies y la fecha de sincronización pasan a SQLite3MultipleCiphers. La migración importa los valores en una transacción y solo limpia las copias anteriores que coinciden con los datos importados. Si la cola heredada está dañada, su texto original se conserva cifrado aparte.
+- Las respuestas de sincronización siguen afectando solo a la captura con el mismo dueño, identificador y revisión. Los paquetes antiguos sin dueño se conservan cifrados, pero no se muestran a ninguna cuenta: es necesario descargarlos de nuevo con sesión.
+- La clave se conserva al cerrar sesión. Android la protege con Keystore; iOS mantiene la política de respaldo existente y la clave sigue ligada al dispositivo. Si una restauración de iOS no trae la clave original, la app no reemplaza la base ni crea otra clave: no puede recuperar ni capturar datos sin conexión en ese estado.
+- Se verificaron la migración, el cifrado del archivo y la reapertura en pruebas de host. La actualización y reapertura en dispositivos Android e iOS siguen sin verificarse.
+
 ## Sprint 3 · Fase 1: resumen del lote para el técnico
 
 - **Ruta propia** `AppRoutes.lotsSummary = '/lots/summary'` (técnico), con argumento `String lotId`. No reutiliza `/agronomist/lot/summary`, que sigue siendo del agrónomo.

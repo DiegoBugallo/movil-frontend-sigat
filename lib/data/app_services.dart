@@ -2,7 +2,11 @@ import 'package:flutter/foundation.dart';
 
 import '../app/routes.dart';
 import 'api/api_client.dart';
+import 'local/lot_summary_cache.dart';
+import 'local/offline_database.dart';
+import 'local/paquete_campo_store.dart';
 import 'local/pending_store.dart';
+import 'local/visit_detail_cache.dart';
 import 'models/user_session.dart';
 import 'repositories/agronomist_repository.dart';
 import 'repositories/api_auth_repository.dart';
@@ -31,8 +35,11 @@ class AppServices {
   /// Cliente HTTP compartido (tokens en almacenamiento seguro, renovación automática).
   static ApiClient api = ApiClient();
 
+  static OfflineDatabase _offline = OfflineDatabase.shared;
+  static OfflineDatabase get offline => _offline;
+
   /// Registros capturados en el teléfono y aún no confirmados por el servidor.
-  static PendingStore pending = SharedPrefsPendingStore();
+  static PendingStore pending = SqlitePendingStore();
 
   // Se crean al primer uso con [api] y [pending]; [connect] los vuelve a armar.
   static AuthRepository auth = ApiAuthRepository(client: api);
@@ -52,22 +59,27 @@ class AppServices {
 
   /// Vuelve a armar todos los repositorios sobre otro cliente y otra cola local.
   /// Lo usan las pruebas, con un backend de prueba sin red.
-  static void connect({ApiClient? client, PendingStore? store}) {
+  static void connect(
+      {ApiClient? client, PendingStore? store, OfflineDatabase? database}) {
     api = client ?? api;
-    pending = store ?? pending;
+    _offline = database ?? _offline;
+    pending = store ??
+        (database == null ? pending : SqlitePendingStore(database: database));
     auth = ApiAuthRepository(client: api);
     home = ApiHomeRepository(api, pending);
     lots = ApiLotsRepository(api);
     traps = ApiTrapsRepository(api);
     readings = ApiReadingsRepository(pending);
-    maps = ApiMapRepository(api);
-    sync = ApiSyncRepository(api, pending);
-    history = ApiHistoryRepository(api, pending);
+    maps = ApiMapRepository(api, store: PaqueteCampoStore(database: _offline));
+    sync = ApiSyncRepository(api, pending, database: _offline);
+    history = ApiHistoryRepository(api, pending,
+        cache: VisitDetailCache(database: _offline));
     producer = ApiProducerRepository(api, pending);
     profile = ApiProfileRepository(api);
     notifications = ApiNotificationsRepository(api, routeFor: rutaDeAviso);
     plannings = ApiPlanningRepository(api, pending);
-    agronomist = ApiAgronomistRepository(api);
+    agronomist = ApiAgronomistRepository(api,
+        cache: LotSummaryCache(database: _offline));
   }
 
   /// Sesión actual, observable desde cualquier pantalla.

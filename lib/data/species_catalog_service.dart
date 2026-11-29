@@ -1,16 +1,13 @@
 import 'dart:convert';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'app_services.dart';
+import 'local/offline_database.dart';
 import 'models/reading.dart';
 
 /// Catálogo de especies (`GET /catalogos/especie_mosca`) con respaldo offline.
 class SpeciesCatalogService {
   SpeciesCatalogService._();
   static final instance = SpeciesCatalogService._();
-
-  static const _cacheKey = 'sigat.catalogo.especie_mosca.v1';
 
   Future<List<FlySpecies>> loadSpecies() async {
     if (AppServices.isOnline.value) {
@@ -46,16 +43,14 @@ class SpeciesCatalogService {
 
   Future<void> _saveCache(List<FlySpecies> items) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-          _cacheKey, jsonEncode([for (final s in items) s.toJson()]));
+      await AppServices.offline.update(OfflineDatabase.species,
+          (_) => jsonEncode([for (final s in items) s.toJson()]));
     } catch (_) {}
   }
 
   Future<List<FlySpecies>?> _loadCache() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_cacheKey);
+      final raw = await AppServices.offline.read(OfflineDatabase.species);
       if (raw == null || raw.isEmpty) return null;
       final list = jsonDecode(raw) as List;
       final parsed = _parseRows(list);

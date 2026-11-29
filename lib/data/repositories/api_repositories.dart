@@ -1,10 +1,9 @@
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../../core/utils/canonical_json.dart';
 import '../api/api_client.dart';
 import '../api/secure_store.dart';
 import '../app_services.dart';
 import '../local/lot_summary_cache.dart';
+import '../local/offline_database.dart';
 import '../local/paquete_campo_store.dart';
 import '../local/pending_store.dart';
 import '../local/record_owner.dart';
@@ -217,18 +216,24 @@ class ApiMapRepository implements MapRepository {
   /// Sin respuesta del servidor se considera descargado si hay copia.
   @override
   Future<bool> isMapDownloaded(String predioId) async {
-    final local = await _store.leer(predioId);
-    if (local == null) return false;
+    final sesion = AppServices.session.value;
+    final dueno = _yo;
+    final local = await _store.leer(predioId, owner: dueno);
+    bool mismaSesion() => identical(sesion, AppServices.session.value);
+    if (local == null || !mismaSesion()) return false;
     if (!AppServices.isOnline.value) return true;
     try {
       final json = await _api
           .get('/predios/${Uri.encodeComponent(predioId)}/paquete-campo');
+      if (!mismaSesion()) return false;
       final info = PaqueteCampo.fromApi(json ?? const <String, dynamic>{});
       if (local.coincide(info)) return true;
-      await _store.borrar(predioId);
+      await _store.borrar(predioId, owner: dueno);
       return false;
     } on ApiException {
-      return true;
+      return mismaSesion();
+    } on SinSesionException {
+      return false;
     }
   }
 
@@ -244,13 +249,23 @@ class ApiMapRepository implements MapRepository {
       throw const OfflineException(
           'Necesitas conexión a internet para descargar el mapa.');
     }
+    final dueno = RecordOwner.requerido();
+    final sesion = AppServices.session.value;
+    void exigirSesionInicial() {
+      if (!identical(sesion, AppServices.session.value)) {
+        throw const SinSesionException();
+      }
+    }
+
     final id = Uri.encodeComponent(predioId);
     final info = await _llamar('El paquete de campo', () async {
       final json = await _api.get('/predios/$id/paquete-campo');
       return PaqueteCampo.fromApi(json ?? const <String, dynamic>{});
     });
     onProgress?.call(0.2);
-    final local = await _store.leer(predioId);
+    exigirSesionInicial();
+    final local = await _store.leer(predioId, owner: dueno);
+    exigirSesionInicial();
     if (local != null && local.coincide(info)) {
       onProgress?.call(1);
       return;
@@ -260,6 +275,7 @@ class ApiMapRepository implements MapRepository {
         () => _api.getCondicional('/predios/$id/paquete-campo/contenido',
             etag: local?.etag));
     onProgress?.call(0.8);
+    exigirSesionInicial();
     final contenido = respuesta.cuerpo;
     if (contenido == null) {
       // 304: el servidor confirma que la copia del teléfono sigue siendo la vigente.
@@ -280,7 +296,9 @@ class ApiMapRepository implements MapRepository {
           etag: respuesta.etag ?? '"$hash"',
           guardadoEn: DateTime.now(),
           contenido: contenido,
-        ));
+        ),
+        owner: dueno);
+    exigirSesionInicial();
     onProgress?.call(1);
   }
 }
@@ -412,7 +430,10 @@ enum _MotivoDiferida {
 }
 
 class ApiSyncRepository implements SyncRepository {
-  ApiSyncRepository(this._api, this._pendientes);
+  ApiSyncRepository(this._api, this._pendientes, {OfflineDatabase? database})
+      : _db = database ?? OfflineDatabase.shared;
+
+  final OfflineDatabase _db;
 
   final ApiClient _api;
   final PendingStore _pendientes;
@@ -420,7 +441,6 @@ class ApiSyncRepository implements SyncRepository {
   SecureStore get _secure => _api.store;
 
   static const _maxLote = 200;
-  static const _claveUltima = 'sigat.sync.ultima';
 
   static bool _esOperacion(PendingKind kind) =>
       kind == PendingKind.visitaCampo ||
@@ -442,8 +462,7 @@ class ApiSyncRepository implements SyncRepository {
 
   @override
   Future<DateTime?> lastSync() async {
-    final prefs = await SharedPreferences.getInstance();
-    final texto = prefs.getString(_claveUltima);
+    final texto = await _db.read(OfflineDatabase.lastSync);
     return texto == null ? null : DateTime.tryParse(texto);
   }
 
@@ -667,10 +686,8 @@ class ApiSyncRepository implements SyncRepository {
     return nuevo;
   }
 
-  Future<void> _guardarUltima(DateTime instante) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_claveUltima, instante.toUtc().toIso8601String());
-  }
+  Future<void> _guardarUltima(DateTime instante) => _db.update(
+      OfflineDatabase.lastSync, (_) => instante.toUtc().toIso8601String());
 }
 
 class ApiHistoryRepository implements HistoryRepository {
@@ -722,11 +739,13 @@ class ApiHistoryRepository implements HistoryRepository {
         final json = await _api.get('/visitas/${Uri.encodeComponent(id)}');
         return json ?? const <String, dynamic>{};
       });
-      await _cache.save(dueno, id, datos);
+      if (RecordOwner.paraLectura(dueno) == dueno) {
+        await _cache.save(dueno, id, datos);
+      }
       return VisitRecord.fromApi(datos);
     } on OfflineException {
       final guardado = await _cache.read(dueno, id);
-      if (guardado == null) rethrow;
+      if (guardado == null || RecordOwner.paraLectura(dueno) != dueno) rethrow;
       return VisitRecord.fromApi(guardado.datos, cachedAt: guardado.guardadoEn);
     }
   }
@@ -1359,11 +1378,13 @@ class ApiAgronomistRepository implements AgronomistRepository {
             await _api.get('/lotes/${Uri.encodeComponent(lotId)}/resumen');
         return json ?? const <String, dynamic>{};
       });
-      await _cache.save(dueno, lotId, datos);
+      if (RecordOwner.paraLectura(dueno) == dueno) {
+        await _cache.save(dueno, lotId, datos);
+      }
       return lotSummaryFromApi(datos);
     } on OfflineException {
       final guardado = await _cache.read(dueno, lotId);
-      if (guardado == null) rethrow;
+      if (guardado == null || RecordOwner.paraLectura(dueno) != dueno) rethrow;
       return lotSummaryFromApi(guardado.datos, cachedAt: guardado.guardadoEn);
     }
   }

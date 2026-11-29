@@ -16,13 +16,13 @@ void main() {
     AppServices.isOnline.value = true;
   });
 
+  tearDown(() => AppServices.session.value = null);
+
   Future<void> iniciarSesion() async {
     final clave = prueba.crearCuenta(
         usuario: 'tec.a', nombre: 'Ana Pérez', rol: 'tecnico', id: 11);
-    final r = await AppServices.api.post('/auth/login',
-        body: {'usuario': 'tec.a', 'contrasena': clave}, auth: false);
-    await AppServices.api.store.saveTokens(
-        access: r!['token'] as String, refresh: r['token_refresco'] as String?);
+    AppServices.session.value = await AppServices.auth
+        .login(username: 'tec.a', password: clave, remember: false);
   }
 
   test('GeoJSON disponible sin red tras descargar', () async {

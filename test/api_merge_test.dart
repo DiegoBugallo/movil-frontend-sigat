@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vigilancia_durazno/data/app_services.dart';
+import 'package:vigilancia_durazno/data/local/offline_database.dart';
 import 'package:vigilancia_durazno/data/local/pending_store.dart';
 import 'package:vigilancia_durazno/data/models/reading.dart';
 import 'package:vigilancia_durazno/features/sync/sync_controller.dart';
@@ -12,7 +13,9 @@ import 'package:vigilancia_durazno/features/sync/sync_screen.dart';
 
 import 'support/backend_de_prueba.dart';
 
-class _ColaConPausa extends InMemoryPendingStore {
+class _ColaConPausa extends SqlitePendingStore {
+  _ColaConPausa(OfflineDatabase database) : super(database: database);
+
   final capturada = Completer<void>();
   final continuar = Completer<void>();
   bool pausar = false;
@@ -60,7 +63,9 @@ void main() {
     backend = BackendDePrueba();
     final clave = backend.crearCuenta(
         usuario: 'tec.prueba', nombre: 'Técnico', rol: 'TECNICO', id: 5);
-    backend.conectarApp();
+    final database = OfflineDatabase.memory();
+    backend.conectarApp(
+        database: database, store: SqlitePendingStore(database: database));
     AppServices.isOnline.value = true;
     AppServices.session.value = await AppServices.auth
         .login(username: 'tec.prueba', password: clave, remember: false);
@@ -206,8 +211,10 @@ void main() {
 
   test('sincronizar no vuelve a encolar una lectura corregida durante el envío',
       () async {
-    final cola = _ColaConPausa();
-    AppServices.connect(store: cola);
+    final database = OfflineDatabase.memory();
+    addTearDown(database.close);
+    final cola = _ColaConPausa(database);
+    AppServices.connect(store: cola, database: database);
     await AppServices.readings
         .saveReading(lectura('original', '3', especie: especieRegistrada));
 

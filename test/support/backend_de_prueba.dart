@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter_test/flutter_test.dart' show addTearDown;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:vigilancia_durazno/core/utils/canonical_json.dart';
 import 'package:vigilancia_durazno/data/api/api_client.dart';
 import 'package:vigilancia_durazno/data/api/secure_store.dart';
 import 'package:vigilancia_durazno/data/app_services.dart';
+import 'package:vigilancia_durazno/data/local/offline_database.dart';
 import 'package:vigilancia_durazno/data/local/pending_store.dart';
 
 /// DOBLE DE PRUEBA del backend `sigat-durazno-api` (solo en `test/`, nunca en la app).
@@ -104,14 +106,17 @@ class BackendDePrueba {
       });
 
   /// Conecta la app a este backend, con almacenamiento seguro y cola local en memoria.
-  PendingStore conectarApp() {
-    final pendientes = InMemoryPendingStore();
+  PendingStore conectarApp({OfflineDatabase? database, PendingStore? store}) {
+    final offline = database ?? OfflineDatabase.memory();
+    addTearDown(offline.close);
+    final pendientes = store ?? InMemoryPendingStore();
     AppServices.connect(
       client: ApiClient(
           client: client,
           store: MemorySecureStore(),
           baseUrl: 'http://backend.prueba/api/v1'),
       store: pendientes,
+      database: offline,
     );
     return pendientes;
   }

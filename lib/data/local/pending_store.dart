@@ -1,8 +1,7 @@
 import 'dart:convert';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../../core/utils/canonical_json.dart';
+import 'offline_database.dart';
 
 /// Qué tipo de registro quedó guardado en el teléfono esperando al servidor.
 /// Cada uno corresponde a una entidad de `POST /sincronizacion/lotes` (`EntidadSync`).
@@ -144,74 +143,58 @@ abstract class PendingStore {
   Future<bool> applySyncResult(PendingRecord captura, {String? error});
 }
 
-/// Implementación persistente: sobrevive a cerrar la app y a reiniciar el teléfono.
-///
-/// Guarda JSON en `shared_preferences` (SharedPreferences en Android, NSUserDefaults en
-/// iOS, localStorage en web). Son registros pequeños (lecturas, autorreportes); las FOTOS
-/// no se guardan aquí: solo su ruta y metadatos.
-class SharedPrefsPendingStore implements PendingStore {
-  static const _clave = 'sigat.pendientes.v1';
+/// Cola persistente en SQLite cifrado. Las fotos solo se referencian por ruta.
+class SqlitePendingStore implements PendingStore {
+  SqlitePendingStore({OfflineDatabase? database})
+      : _db = database ?? OfflineDatabase.shared;
 
-  // Todas las instancias comparten la misma lista persistida. Serializar el ciclo
-  // leer-modificar-guardar evita perder registros por escrituras solapadas.
-  static Future<void> _cola = Future<void>.value();
+  final OfflineDatabase _db;
 
-  Future<T> _exclusivo<T>(Future<T> Function() cambiar) {
-    final resultado = _cola.then((_) => cambiar());
-    _cola = resultado.then<void>((_) {}, onError: (Object _, StackTrace __) {});
-    return resultado;
-  }
-
-  Future<List<PendingRecord>> _todos() async {
-    final prefs = await SharedPreferences.getInstance();
-    final texto = prefs.getString(_clave);
-    if (texto == null || texto.isEmpty) return [];
-    try {
-      final lista = jsonDecode(texto) as List;
-      return [
-        for (final x in lista)
-          PendingRecord.fromJson(Map<String, dynamic>.from(x as Map))
-      ];
-    } catch (_) {
-      // Un valor dañado no debe bloquear la app; se conserva tal cual para revisarlo.
-      await prefs.setString(
-          '$_clave.danado.${DateTime.now().millisecondsSinceEpoch}', texto);
-      await prefs.remove(_clave);
-      return [];
-    }
-  }
-
-  Future<void> _guardar(List<PendingRecord> lista) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-        _clave, jsonEncode([for (final r in lista) r.toJson()]));
-  }
+  /// Comprueba y lee el formato de la cola anterior sin regenerar las revisiones.
+  static List<PendingRecord> decode(String? texto) =>
+      texto == null || texto.isEmpty
+          ? []
+          : [
+              for (final x in jsonDecode(texto) as List)
+                PendingRecord.fromJson(Map<String, dynamic>.from(x as Map)),
+            ];
 
   @override
-  Future<List<PendingRecord>> forOwner(String ownerId) => _exclusivo(() async =>
-      (await _todos()).where((r) => r.ownerId == ownerId).toList()
-        ..sort((a, b) => a.observedAt.compareTo(b.observedAt)));
+  Future<List<PendingRecord>> forOwner(String ownerId) async =>
+      decode(await _db.read(OfflineDatabase.pending))
+          .where((r) => r.ownerId == ownerId)
+          .toList()
+        ..sort((a, b) => a.observedAt.compareTo(b.observedAt));
 
-  @override
-  Future<void> put(PendingRecord record) => _exclusivo(() async {
-        final lista = await _todos();
-        _noDeOtroDueno(lista.where((r) => r.id == record.id), record);
-        lista.removeWhere((r) => r.id == record.id);
-        lista.add(record._nuevaCaptura());
-        await _guardar(lista);
+  Future<bool> _actualizar(bool Function(List<PendingRecord>) cambiar) =>
+      _db.edit(OfflineDatabase.pending, (texto) {
+        final lista = decode(texto);
+        if (!cambiar(lista)) return (texto, false);
+        return (jsonEncode([for (final r in lista) r.toJson()]), true);
       });
 
   @override
-  Future<void> remove(String id) => _exclusivo(() async {
-        final lista = await _todos();
-        lista.removeWhere((r) => r.id == id);
-        await _guardar(lista);
-      });
+  Future<void> put(PendingRecord record) async {
+    await _actualizar((lista) {
+      _noDeOtroDueno(lista.where((r) => r.id == record.id), record);
+      lista.removeWhere((r) => r.id == record.id);
+      lista.add(record._nuevaCaptura());
+      return true;
+    });
+  }
+
+  @override
+  Future<void> remove(String id) async {
+    await _actualizar((lista) {
+      final total = lista.length;
+      lista.removeWhere((r) => r.id == id);
+      return lista.length != total;
+    });
+  }
 
   @override
   Future<bool> applySyncResult(PendingRecord captura, {String? error}) =>
-      _exclusivo(() async {
-        final lista = await _todos();
+      _actualizar((lista) {
         final index = lista.indexWhere(captura._esLaMismaCaptura);
         if (index < 0) return false;
         if (error == null) {
@@ -219,7 +202,6 @@ class SharedPrefsPendingStore implements PendingStore {
         } else {
           lista[index] = lista[index].withError(error);
         }
-        await _guardar(lista);
         return true;
       });
 }

@@ -1,9 +1,9 @@
 import 'dart:convert';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../models/mapa_predio.dart';
 import '../models/paquete_campo.dart';
+import 'offline_database.dart';
+import 'record_owner.dart';
 
 /// Paquete de campo guardado en el teléfono, con la versión y el hash con que se descargó.
 class PaqueteLocal {
@@ -34,15 +34,20 @@ class PaqueteLocal {
       info.vigente && info.version == version && info.hash == hash;
 }
 
-/// Un paquete por predio en `SharedPreferences`, con clave versionada `sigat.paquete.v1.<predioId>`.
-/// Guardar reemplaza el anterior; borrar lo quita cuando el servidor lo invalidó.
+/// Un paquete por cuenta y predio. Nunca se lee la copia heredada sin dueño.
 class PaqueteCampoStore {
-  static const _prefijo = 'sigat.paquete.v1.';
+  PaqueteCampoStore({OfflineDatabase? database})
+      : _db = database ?? OfflineDatabase.shared;
 
-  Future<PaqueteLocal?> leer(String predioId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final texto = prefs.getString('$_prefijo$predioId');
-    if (texto == null || texto.isEmpty) return null;
+  final OfflineDatabase _db;
+
+  String _clave(String owner, String predioId) => 'paquete.v2.$owner.$predioId';
+
+  Future<PaqueteLocal?> leer(String predioId, {String? owner}) async {
+    final dueno = RecordOwner.paraLectura(owner);
+    if (dueno == RecordOwner.ninguno) return null;
+    final texto = await _db.read(_clave(dueno, predioId));
+    if (texto == null || RecordOwner.paraLectura(dueno) != dueno) return null;
     try {
       final j = jsonDecode(texto) as Map<String, dynamic>;
       return PaqueteLocal(
@@ -53,28 +58,35 @@ class PaqueteCampoStore {
         contenido: Map<String, dynamic>.from(j['contenido'] as Map),
       );
     } catch (_) {
-      // Un paquete dañado se descarta: se vuelve a bajar con la siguiente descarga.
-      await prefs.remove('$_prefijo$predioId');
+      // Una copia inválida no se usa y se reemplaza con la siguiente descarga.
       return null;
     }
   }
 
-  Future<void> guardar(String predioId, PaqueteLocal paquete) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      '$_prefijo$predioId',
-      jsonEncode({
+  Future<void> guardar(String predioId, PaqueteLocal paquete,
+      {String? owner}) async {
+    final dueno = _dueno(owner);
+    await _db.update(_clave(dueno, predioId), (_) {
+      RecordOwner.exigirMismoUsuario(dueno);
+      return jsonEncode({
         'version': paquete.version,
         'hash': paquete.hash,
         'etag': paquete.etag,
         'guardado_en': paquete.guardadoEn.toIso8601String(),
         'contenido': paquete.contenido,
-      }),
-    );
+      });
+    });
   }
 
-  Future<void> borrar(String predioId) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('$_prefijo$predioId');
+  Future<void> borrar(String predioId, {String? owner}) async {
+    final dueno = _dueno(owner);
+    await _db.update(_clave(dueno, predioId), (_) {
+      RecordOwner.exigirMismoUsuario(dueno);
+      return null;
+    });
   }
+
+  String _dueno(String? owner) => owner == null
+      ? RecordOwner.requerido()
+      : RecordOwner.exigirMismoUsuario(owner);
 }

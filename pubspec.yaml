@@ -5,8 +5,8 @@ version: 1.0.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
-  # initialValue (DropdownButtonFormField) y activeThumbColor (Switch) existen desde 3.35.
-  flutter: ">=3.35.0"
+  # Flutter 3.38 incluye Dart 3.10 para los hooks de SQLite nativo.
+  flutter: ">=3.38.0"
 
 dependencies:
   flutter:
@@ -27,10 +27,16 @@ dependencies:
   http: ^1.2.2
   # Tokens de sesión y disp_id en Keystore (Android) / Keychain (iOS) — SEGURIDAD S-09
   flutter_secure_storage: ^9.2.2
-  # Cola local de registros pendientes de sincronizar (lecturas, autorreportes):
-  # sobrevive a cerrar la app. Android, iOS y web.
+  # Solo para migrar los datos offline de instalaciones existentes.
   shared_preferences: ^2.3.2
+  path_provider: ^2.1.6
+  sqlite3: 3.5.2
   crypto: ^3.0.8
+
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlite3mc
 
 dev_dependencies:
   flutter_test:
