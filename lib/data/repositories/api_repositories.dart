@@ -69,6 +69,21 @@ double? _num(dynamic v) => v == null
     ? null
     : (v is num ? v.toDouble() : double.tryParse(v.toString()));
 int _int(dynamic v) => v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+
+/// `Lectura` del servidor trae el desglose `lect_especies`; `espm_id` suelto se
+/// conserva como respaldo para respuestas antiguas.
+int? _espmIdDe(Map<String, dynamic> j) {
+  if (j['espm_id'] != null) return _int(j['espm_id']);
+  final especies = j['lect_especies'];
+  if (especies is List && especies.isNotEmpty) {
+    final primera = especies.first;
+    if (primera is Map && primera['espm_id'] != null) {
+      return _int(primera['espm_id']);
+    }
+  }
+  return null;
+}
+
 String? _hora(DateTime? d) =>
     d == null ? null : '${d.hour}:${d.minute.toString().padLeft(2, '0')}';
 
@@ -421,9 +436,7 @@ class ApiReadingsRepository implements ReadingsRepository {
 
 enum _MotivoDiferida {
   sinVisita(
-      'La lectura no tiene una visita asociada. Abre el lote de nuevo y vuelve a guardarla.'),
-  especie(
-      'El servidor todavía no recibe la especie. La lectura sigue guardada en este teléfono.');
+      'La lectura no tiene una visita asociada. Abre el lote de nuevo y vuelve a guardarla.');
 
   const _MotivoDiferida(this.mensaje);
   final String mensaje;
@@ -488,21 +501,24 @@ class ApiSyncRepository implements SyncRepository {
       ..sort((a, b) => a.observedAt.compareTo(b.observedAt));
 
     var diferidas = 0;
-    var diferidasPorEspecie = 0;
     final enviables = <PendingRecord>[];
     for (final lectura in lecturas) {
       final motivo = _motivoParaDiferir(lectura);
       if (motivo != null) {
         final siguePendiente =
             await _pendientes.applySyncResult(lectura, error: motivo.mensaje);
-        if (siguePendiente) {
-          diferidas++;
-          if (motivo == _MotivoDiferida.especie) diferidasPorEspecie++;
-        }
+        if (siguePendiente) diferidas++;
       } else {
         enviables.add(lectura);
       }
     }
+
+    // Una captura corregida mientras se prepara el envío ya no debe viajar con
+    // los datos anteriores: su id reemplazado desapareció de la cola.
+    final vigentes = {
+      for (final p in await _pendientes.forOwner(_yo)) p.id,
+    };
+    enviables.removeWhere((p) => !vigentes.contains(p.id));
 
     final resultados = todos
         .where((p) => p.kind == PendingKind.resultadoLote)
@@ -528,7 +544,6 @@ class ApiSyncRepository implements SyncRepository {
       enRevision: enRevision,
       rechazadas: rechazadas,
       diferidas: diferidas,
-      diferidasPorEspecie: diferidasPorEspecie,
     );
   }
 
@@ -656,11 +671,6 @@ class ApiSyncRepository implements SyncRepository {
         : null;
     final visita = lectura?.visitId ?? registro.payload['visit_id'] as String?;
     if (visita == null) return _MotivoDiferida.sinVisita;
-    // Si se enviara sin la especie, una confirmación borraría ese dato local.
-    if (lectura != null &&
-        (lectura.speciesId != null || lectura.speciesName != null)) {
-      return _MotivoDiferida.especie;
-    }
     return null;
   }
 
@@ -1283,7 +1293,7 @@ Reading readingFromApi(Map<String, dynamic> j) {
         : (_int(j['cond_id']) == 2
             ? TrapCondition.danada
             : TrapCondition.buenEstado),
-    speciesId: j['espm_id'] == null ? null : _int(j['espm_id']),
+    speciesId: _espmIdDe(j),
     speciesName: j['especie'] as String?,
     bodyChangeDate: _fecha(j['lect_fecha_cambio_cuerpo']),
     attractantChangeDate: _fecha(j['lect_fecha_cambio_atrayente']),

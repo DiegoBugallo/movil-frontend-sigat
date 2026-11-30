@@ -9,11 +9,8 @@ import '../../data/repositories/field_repositories.dart';
 enum SyncPhase { idle, syncing, done, error }
 
 Iterable<String> describirLecturasDiferidas(SyncPushSummary resumen) sync* {
-  if (resumen.diferidasSinVisita > 0) {
-    yield '${resumen.diferidasSinVisita} sin visita';
-  }
-  if (resumen.diferidasPorEspecie > 0) {
-    yield '${resumen.diferidasPorEspecie} con especie sin soporte';
+  if (resumen.diferidas > 0) {
+    yield '${resumen.diferidas} sin visita';
   }
 }
 

@@ -67,7 +67,9 @@ void main() {
       'lect_leida': true,
       'lect_especimenes': 2,
       'lect_justificacion': null,
-      'espm_id': 2,
+      'lect_especies': [
+        {'espm_id': 2, 'lect_conteo': 2}
+      ],
       'cond_id': 2,
       'lect_fecha_cambio_cuerpo': '2026-01-08',
       'lect_fecha_cambio_atrayente': null,

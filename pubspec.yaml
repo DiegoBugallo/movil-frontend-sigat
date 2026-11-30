@@ -41,6 +41,8 @@ hooks:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
   flutter_lints: ^4.0.0
   # Genera el ícono de la app en el teléfono a partir de assets/images/logoapp.png
   flutter_launcher_icons: ^0.14.4

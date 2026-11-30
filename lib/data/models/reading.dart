@@ -242,7 +242,12 @@ class Reading {
         'lect_especimenes': condition.wasRead ? specimens : null,
         'lect_justificacion':
             condition.wasRead ? null : (observations ?? 'Trampa no leída'),
-        if (condition.wasRead && speciesId != null) 'espm_id': speciesId,
+        // El backend recibe el desglose por especie (`lect_especies`) y recalcula
+        // `lect_especimenes` como la suma de los conteos (RF-012, Sprint 4).
+        if (condition.wasRead && speciesId != null && specimens > 0)
+          'lect_especies': [
+            {'espm_id': speciesId, 'lect_conteo': specimens}
+          ],
         'cond_id': condition.dbCondId,
         'lect_fecha_cambio_cuerpo': _soloFecha(bodyChangeDate),
         'lect_fecha_cambio_atrayente': _soloFecha(attractantChangeDate),

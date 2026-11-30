@@ -111,8 +111,7 @@ void main() {
     expect(await AppServices.sync.getPending(), isEmpty);
   });
 
-  test('la especie queda en el teléfono y no altera el contrato del lote',
-      () async {
+  test('la lectura con especie se envía como desglose lect_especies', () async {
     const especie = FlySpecies(id: 1, name: 'Ceratitis capitata');
     await AppServices.readings
         .saveReading(lectura('con-especie', '3', especie: especie));
@@ -120,36 +119,41 @@ void main() {
 
     final resumen = await AppServices.sync.push();
 
-    expect(resumen.confirmadas, 2);
-    expect(resumen.diferidas, 1);
+    // La visita del setUp también viaja en el mismo lote.
+    expect(resumen.confirmadas, 3);
+    expect(resumen.diferidas, 0);
     expect(resumen.rechazadas, 0);
     expect(resumen.enRevision, 0);
-    expect(backend.operacionesRecibidas, hasLength(2));
-    final enviada = backend.operacionesRecibidas.last['datos'] as Map;
-    expect(enviada['tram_id'], 4);
-    expect(enviada, isNot(contains('espm_id')));
-    final pendiente = (await AppServices.sync.getPending()).single;
-    expect(pendiente.id, 'con-especie');
-    expect(pendiente.label, contains('4 moscas · Ceratitis capitata'));
-    expect(pendiente.lastError,
-        'El servidor todavía no recibe la especie. La lectura sigue guardada en este teléfono.');
-    final local = (await AppServices.readings.readingsForLot('10')).single;
-    expect(local.id, 'con-especie');
-    expect(local.visitId, visita);
-    expect(local.speciesId, especie.id);
-    expect(local.speciesName, especie.name);
-    expect(local.synced, isFalse);
+    expect(backend.operacionesRecibidas, hasLength(3));
+    final enviadas =
+        backend.operacionesRecibidas.map((o) => o['datos'] as Map).toList();
+    final conEspecie = enviadas.singleWhere((d) => d['tram_id'] == 3);
+    expect(conEspecie['lect_especies'], [
+      {'espm_id': especie.id, 'lect_conteo': 4},
+    ]);
+    expect(conEspecie['lect_especimenes'], 4);
+    expect(conEspecie, isNot(contains('espm_id')));
+    final sinEspecie = enviadas.singleWhere((d) => d['tram_id'] == 4);
+    expect(sinEspecie, isNot(contains('lect_especies')));
+    expect(await AppServices.sync.getPending(), isEmpty);
 
-    expect((await AppServices.sync.push()).diferidas, 1);
-    expect(backend.operacionesRecibidas, hasLength(2));
-    expect((await AppServices.sync.getPending()).single.id, pendiente.id);
+    expect((await AppServices.sync.push()).diferidas, 0);
+    expect(backend.operacionesRecibidas, hasLength(3));
   });
 
-  test('una visita posterior no borra la especie pendiente de otra visita',
+  test('la especie de una visita anterior se envía antes de la siguiente',
       () async {
     await AppServices.readings
         .saveReading(lectura('anterior', '3', especie: especieRegistrada));
     await AppServices.sync.push();
+    final primera = backend.operacionesRecibidas
+        .map((o) => o['datos'] as Map)
+        .singleWhere((d) => d['visi_id'] == visita);
+    expect(primera['lect_especies'], [
+      {'espm_id': especieRegistrada.id, 'lect_conteo': 4},
+    ]);
+    expect(await AppServices.sync.getPending(), isEmpty);
+
     await AppServices.readings.saveFieldVisit(
       visiId: otraVisita,
       predioId: '2',
@@ -161,19 +165,14 @@ void main() {
         .saveReading(lectura('posterior', '3', visitaId: otraVisita));
 
     expect((await AppServices.readings.readingsForLot('10')).map((r) => r.id),
-        unorderedEquals(['anterior', 'posterior']));
+        unorderedEquals(['posterior']));
     final resumen = await AppServices.sync.push();
     expect(resumen.confirmadas, 2);
-    expect(resumen.diferidas, 1);
+    expect(resumen.diferidas, 0);
     final enviada = backend.operacionesRecibidas.last['datos'] as Map;
     expect(enviada['visi_id'], otraVisita);
     expect(enviada['tram_id'], 3);
-    final anterior = (await AppServices.readings.readingsForLot('10')).single;
-    expect(anterior.id, 'anterior');
-    expect(anterior.visitId, visita);
-    expect(anterior.speciesId, especieRegistrada.id);
-    expect(anterior.speciesName, especieRegistrada.name);
-    expect((await AppServices.sync.getPending()).single.id, 'anterior');
+    expect(await AppServices.sync.getPending(), isEmpty);
   });
 
   test('una lectura reemplaza solo capturas de su propia visita', () async {
@@ -240,7 +239,7 @@ void main() {
     expect(backend.operacionesRecibidas, isEmpty);
   });
 
-  testWidgets('el resultado separa las especies pendientes de las visitas',
+  testWidgets('el resultado separa las lecturas sin visita de las enviadas',
       (tester) async {
     const canal = MethodChannel('dev.fluttercommunity.plus/connectivity');
     final mensajero = tester.binding.defaultBinaryMessenger;
@@ -257,18 +256,16 @@ void main() {
     await tester.pumpAndSettle();
 
     final controlador = SyncController.instance;
-    expect(controlador.summary?.diferidas, 2);
-    expect(controlador.summary?.enviadas, 1);
-    expect(controlador.pendingCount, 2);
-    expect(controlador.error,
-        '1 registro confirmado · 1 sin visita · 1 con especie sin soporte.');
-    expect(
-        find.text('1 confirmadas · 1 sin visita · 1 con especie sin soporte'),
-        findsOneWidget);
+    expect(controlador.summary?.diferidas, 1);
+    expect(controlador.summary?.enviadas, 2);
+    expect(controlador.pendingCount, 1);
+    expect(controlador.error, '2 registros confirmados · 1 sin visita.');
+    expect(find.text('2 confirmadas · 1 sin visita'), findsOneWidget);
     expect(find.textContaining('2 sin visita'), findsNothing);
-    expect(backend.operacionesRecibidas.map((op) => op['entidad']), ['visita']);
+    expect(backend.operacionesRecibidas.map((op) => op['entidad']),
+        ['visita', 'lectura_trampa']);
     expect((await AppServices.readings.readingsForLot('10')).map((r) => r.id),
-        unorderedEquals(['con-especie', 'sin-visita']));
+        unorderedEquals(['sin-visita']));
   });
 
   // ------------------------- resultado de lote informado sin conexión
