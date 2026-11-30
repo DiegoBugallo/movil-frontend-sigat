@@ -4,13 +4,16 @@ class SyncPushSummary {
     this.enRevision = 0,
     this.rechazadas = 0,
     this.diferidas = 0,
-  });
+    this.diferidasPorEspecie = 0,
+  }) : assert(diferidasPorEspecie >= 0 && diferidasPorEspecie <= diferidas);
 
   final int confirmadas;
   final int enRevision;
   final int rechazadas;
   final int diferidas;
+  final int diferidasPorEspecie;
 
+  int get diferidasSinVisita => diferidas - diferidasPorEspecie;
   int get enviadas => confirmadas + enRevision + rechazadas;
   bool get hayPendientes => enRevision > 0 || rechazadas > 0 || diferidas > 0;
 }

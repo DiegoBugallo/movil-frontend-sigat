@@ -42,7 +42,10 @@ void main() {
   late BackendDePrueba backend;
 
   Reading lectura(String id, String trampa,
-          {FlySpecies? especie, String? visitaId = visita}) =>
+          {FlySpecies? especie,
+          String? nombreEspecie,
+          int conteo = 4,
+          String? visitaId = visita}) =>
       Reading(
         id: id,
         trapId: trampa,
@@ -52,11 +55,11 @@ void main() {
           days: visitaId == otraVisita ? 1 : 0,
           minutes: 5,
         )),
-        specimens: 4,
+        specimens: conteo,
         condition: TrapCondition.buenEstado,
         visitId: visitaId,
         speciesId: especie?.id,
-        speciesName: especie?.name,
+        speciesName: especie?.name ?? nombreEspecie,
       );
 
   setUp(() async {
@@ -141,14 +144,54 @@ void main() {
     expect(backend.operacionesRecibidas, hasLength(3));
   });
 
+  for (final caso in ['conteo cero', 'nombre sin id']) {
+    test('se difiere la lectura con especie que no se puede desglosar: $caso',
+        () async {
+      final diferida = caso == 'conteo cero'
+          ? lectura('diferida', '3', especie: FlySpecies.defaults[2], conteo: 0)
+          : lectura('diferida', '3', nombreEspecie: especieRegistrada.name);
+      await AppServices.readings.saveReading(diferida);
+      await AppServices.readings
+          .saveReading(lectura('cero-sin-especie', '4', conteo: 0));
+
+      final resumen = await AppServices.sync.push();
+
+      expect(resumen.diferidas, 1);
+      expect(resumen.confirmadas, 2);
+      expect(resumen.enviadas, 2);
+      expect(resumen.hayPendientes, isTrue);
+      expect(
+          describirLecturasDiferidas(resumen), ['1 con especie por corregir']);
+      expect(backend.operacionesRecibidas.map((op) => op['entidad']),
+          ['visita', 'lectura_trampa']);
+      final enviada = backend.operacionesRecibidas.last['datos'] as Map;
+      expect(enviada['tram_id'], 4);
+      expect(enviada['lect_especimenes'], 0);
+      expect(enviada, isNot(contains('lect_especies')));
+      final pendiente = (await AppServices.sync.getPending()).single;
+      expect(pendiente.id, diferida.id);
+      expect(
+          pendiente.lastError,
+          'Corrige la lectura: selecciona una especie del catálogo con un conteo '
+          'mayor que cero, o guárdala sin especie si no hubo captura.');
+      final local = (await AppServices.readings.readingsForLot('10')).single;
+      expect(local.toJson(), diferida.toJson());
+
+      final reintento = await AppServices.sync.push();
+      expect(reintento.diferidas, 1);
+      expect(reintento.enviadas, 0);
+      expect(backend.operacionesRecibidas, hasLength(2));
+    });
+  }
+
   test('la especie de una visita anterior se envía antes de la siguiente',
       () async {
     await AppServices.readings
         .saveReading(lectura('anterior', '3', especie: especieRegistrada));
     await AppServices.sync.push();
     final primera = backend.operacionesRecibidas
-        .map((o) => o['datos'] as Map)
-        .singleWhere((d) => d['visi_id'] == visita);
+        .singleWhere((op) => op['entidad'] == 'lectura_trampa')['datos'] as Map;
+    expect(primera['visi_id'], visita);
     expect(primera['lect_especies'], [
       {'espm_id': especieRegistrada.id, 'lect_conteo': 4},
     ]);

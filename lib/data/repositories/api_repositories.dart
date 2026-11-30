@@ -436,7 +436,10 @@ class ApiReadingsRepository implements ReadingsRepository {
 
 enum _MotivoDiferida {
   sinVisita(
-      'La lectura no tiene una visita asociada. Abre el lote de nuevo y vuelve a guardarla.');
+      'La lectura no tiene una visita asociada. Abre el lote de nuevo y vuelve a guardarla.'),
+  especie(
+      'Corrige la lectura: selecciona una especie del catálogo con un conteo '
+      'mayor que cero, o guárdala sin especie si no hubo captura.');
 
   const _MotivoDiferida(this.mensaje);
   final String mensaje;
@@ -501,13 +504,17 @@ class ApiSyncRepository implements SyncRepository {
       ..sort((a, b) => a.observedAt.compareTo(b.observedAt));
 
     var diferidas = 0;
+    var diferidasPorEspecie = 0;
     final enviables = <PendingRecord>[];
     for (final lectura in lecturas) {
       final motivo = _motivoParaDiferir(lectura);
       if (motivo != null) {
         final siguePendiente =
             await _pendientes.applySyncResult(lectura, error: motivo.mensaje);
-        if (siguePendiente) diferidas++;
+        if (siguePendiente) {
+          diferidas++;
+          if (motivo == _MotivoDiferida.especie) diferidasPorEspecie++;
+        }
       } else {
         enviables.add(lectura);
       }
@@ -544,6 +551,7 @@ class ApiSyncRepository implements SyncRepository {
       enRevision: enRevision,
       rechazadas: rechazadas,
       diferidas: diferidas,
+      diferidasPorEspecie: diferidasPorEspecie,
     );
   }
 
@@ -671,6 +679,11 @@ class ApiSyncRepository implements SyncRepository {
         : null;
     final visita = lectura?.visitId ?? registro.payload['visit_id'] as String?;
     if (visita == null) return _MotivoDiferida.sinVisita;
+    if (lectura != null &&
+        lectura.tieneEspecie &&
+        !lectura.puedeDesglosarEspecie) {
+      return _MotivoDiferida.especie;
+    }
     return null;
   }
 

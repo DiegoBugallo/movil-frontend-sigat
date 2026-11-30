@@ -234,6 +234,11 @@ class Reading {
         synced: synced,
       );
 
+  bool get puedeDesglosarEspecie =>
+      condition.wasRead && (speciesId ?? 0) > 0 && specimens > 0;
+
+  bool get tieneEspecie => speciesId != null || speciesName != null;
+
   /// Datos de `lectura_trampa` dentro del sobre de sincronización por lote.
   Map<String, dynamic> toSyncDatos() => {
         'visi_id': visitId,
@@ -244,7 +249,7 @@ class Reading {
             condition.wasRead ? null : (observations ?? 'Trampa no leída'),
         // El backend recibe el desglose por especie (`lect_especies`) y recalcula
         // `lect_especimenes` como la suma de los conteos (RF-012, Sprint 4).
-        if (condition.wasRead && speciesId != null && specimens > 0)
+        if (puedeDesglosarEspecie)
           'lect_especies': [
             {'espm_id': speciesId, 'lect_conteo': specimens}
           ],
