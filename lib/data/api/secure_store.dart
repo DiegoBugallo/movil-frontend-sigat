@@ -1,4 +1,16 @@
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+/// Una base existente no se puede abrir sin su clave original.
+final class OfflineKeyMissing extends StateError {
+  OfflineKeyMissing()
+      : super(
+            'Falta la clave de la base local. Los datos se conservan sin cambios; '
+            'no se puede usar el almacenamiento sin conexión en este dispositivo.');
+}
 
 /// Datos sensibles de la sesión, en el almacenamiento SEGURO del sistema
 /// (Keystore en Android, Keychain en iOS). Nunca en la base local ni en un log
@@ -10,7 +22,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 ///   y lo usará la sincronización.
 /// * Usuario recordado: solo si la persona marcó «Recordar usuario».
 class SecureStore {
-  SecureStore({FlutterSecureStorage? storage}) : _s = storage ?? const FlutterSecureStorage();
+  SecureStore({FlutterSecureStorage? storage})
+      : _s = storage ?? const FlutterSecureStorage();
 
   final FlutterSecureStorage _s;
 
@@ -19,6 +32,40 @@ class SecureStore {
   static const _kDispositivo = 'sigat.disp_id';
   static const _kUsuarioRecordado = 'sigat.usuario_recordado';
   static const _kSesion = 'sigat.sesion';
+  static const _kOffline = 'sigat.sqlite.v1';
+  static const _androidOffline = MethodChannel('sigat/offline_key');
+  static const _offlineIos = IOSOptions(
+    accessibility: KeychainAccessibility.first_unlock_this_device,
+  );
+
+  /// Clave de esta instalación, independiente de la sesión. Si falta para una
+  /// base existente, nunca se sustituye ni se sobrescribe la base.
+  Future<String> offlineKey({required bool create}) async {
+    // Android no usa el plugin de preferencias (apply) para esta clave.
+    final key = defaultTargetPlatform == TargetPlatform.android
+        ? await _androidOffline.invokeMethod<String>('getOfflineKey', create)
+        : await _keychainOfflineKey(create);
+    if (key == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(key)) {
+      throw StateError('La clave local no está disponible.');
+    }
+    return key;
+  }
+
+  Future<String?> _keychainOfflineKey(bool create) async {
+    var key = await _s.read(key: _kOffline, iOptions: _offlineIos);
+    if (key == null) {
+      if (!create) throw OfflineKeyMissing();
+      final random = Random.secure();
+      key = List.generate(32, (_) => random.nextInt(256))
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
+      await _s.write(key: _kOffline, value: key, iOptions: _offlineIos);
+      if (await _s.read(key: _kOffline, iOptions: _offlineIos) != key) {
+        throw StateError('No se pudo conservar la clave local.');
+      }
+    }
+    return key;
+  }
 
   Future<String?> get accessToken => _leer(_kAcceso);
   Future<String?> get refreshToken => _leer(_kRefresco);
@@ -36,8 +83,9 @@ class SecureStore {
 
   Future<void> saveDeviceId(String id) => _escribir(_kDispositivo, id);
 
-  Future<void> saveRememberedUser(String? usuario) =>
-      usuario == null ? _borrar(_kUsuarioRecordado) : _escribir(_kUsuarioRecordado, usuario);
+  Future<void> saveRememberedUser(String? usuario) => usuario == null
+      ? _borrar(_kUsuarioRecordado)
+      : _escribir(_kUsuarioRecordado, usuario);
 
   /// Cierre de sesión: borra los tokens y la sesión guardada. El dispositivo y el usuario
   /// recordado se conservan.

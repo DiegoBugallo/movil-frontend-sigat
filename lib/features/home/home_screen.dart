@@ -48,7 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     setState(() {
       _future = _load();
-     });
+    });
   }
 
   Future<HomeSummary> _load() =>
@@ -60,7 +60,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _future = _load();
     });
     await _future;
-    
   }
 
   Future<void> _sync() async {
@@ -70,7 +69,6 @@ class _HomeScreenState extends State<HomeScreen> {
       await AppServices.home.syncNow();
       await _refresh();
     } on DataException catch (e) {
-      // Sin conexión o servidor aún sin sincronización: lo registrado sigue en el teléfono.
       if (mounted) AppMessenger.pending('No se envió nada', message: e.message);
     } finally {
       if (mounted) setState(() => _syncing = false);
@@ -90,6 +88,8 @@ class _HomeScreenState extends State<HomeScreen> {
         child: FutureBuilder<HomeSummary>(
           future: _future,
           builder: (context, snap) {
+            final toDecide = snap.data?.operationsToDecide ?? 0;
+
             return ListView(
               padding: const EdgeInsets.only(bottom: AppSpacing.xl),
               children: [
@@ -108,7 +108,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       subtitle: 'Bienvenido al sistema',
                       titleStyle: AppText.h2,
                       isOnline: online,
-                      // Igual que en los demás roles: campana y cerrar sesión arriba.
                       actions: [
                         const NotificationBell(),
                         AppIconButton(
@@ -145,8 +144,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         subtitle:
                             'Consulte y gestione los lotes asignados a su usuario',
                         onTap: widget.onOpenLots ??
-                            () => Navigator.of(context)
-                                .pushNamed(AppRoutes.lots),
+                            () =>
+                                Navigator.of(context).pushNamed(AppRoutes.lots),
                       ),
                       const SizedBox(height: AppSpacing.md),
                       const PlanningInboxCard(
@@ -173,7 +172,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (snap.hasError)
                         AlertBanner(
                           title: 'No se pudo cargar tu jornada',
-                          message: '${snap.error is DataException ? (snap.error as DataException).message : 'Error inesperado.'} '
+                          message:
+                              '${snap.error is DataException ? (snap.error as DataException).message : 'Error inesperado.'} '
                               'Desliza hacia abajo para reintentar.',
                         )
                       else if (!snap.hasData)
@@ -187,12 +187,13 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: [
                               Expanded(
                                 child: StatCard(
-                                  // «—» = el servidor aún no envía este dato (nunca un número inventado).
                                   value: '${snap.data!.assignedLots ?? '—'}',
                                   label: 'Mis lotes asignados',
                                   imagePath: 'assets/images/stat_lotes.png',
                                   fallbackIcon: Icons.park_outlined,
-                                  onTap: widget.onOpenLots,
+                                  onTap: widget.onOpenLots ??
+                                      () => Navigator.of(context)
+                                          .pushNamed(AppRoutes.lots),
                                 ),
                               ),
                               const SizedBox(width: AppSpacing.md),
@@ -202,8 +203,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                   label: 'Pendiente de visita',
                                   caption: snap.data!.nextVisitTime,
                                   // Abre los lotes asignados filtrados en «Pendientes».
-                                  onTap: () => Navigator.of(context)
-                                      .pushNamed(AppRoutes.lots, arguments: LotsFilter.pendientes),
+                                  onTap: () => Navigator.of(context).pushNamed(
+                                    AppRoutes.lots,
+                                    arguments: LotsFilter.pendientes,
+                                  ),
                                   imagePath:
                                       'assets/images/stat_pendientes.png',
                                   fallbackIcon: Icons.fact_check_outlined,
@@ -212,6 +215,19 @@ class _HomeScreenState extends State<HomeScreen> {
                             ],
                           ),
                         ),
+                        if (toDecide > 0) ...[
+                          const SizedBox(height: AppSpacing.md),
+                          NavActionCard(
+                            icon: Icons.rule_folder_outlined,
+                            title:
+                                '$toDecide operación${toDecide == 1 ? '' : 'es'} por decidir',
+                            subtitle:
+                                'Tienes envíos en revisión o rechazados por resolver.',
+                            onTap: widget.onOpenSync ??
+                                () => Navigator.of(context)
+                                    .pushNamed(AppRoutes.sync),
+                          ),
+                        ],
                         const SizedBox(height: AppSpacing.xl),
                         Center(
                           child: SyncStatusCard(
@@ -233,8 +249,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   )
                                 : ValueListenableBuilder<bool>(
                                     valueListenable: AppServices.isOnline,
-                                    builder: (_, online, __) =>
-                                        ConnectionChip(
+                                    builder: (_, online, __) => ConnectionChip(
                                       isOnline: online,
                                       onlineLabel: 'En línea',
                                       dense: true,
@@ -267,7 +282,7 @@ const _months = [
   'sep',
   'oct',
   'nov',
-  'dic'
+  'dic',
 ];
 
 String _formatDate(DateTime d) =>
