@@ -281,12 +281,16 @@ class MapDownloadCard extends StatelessWidget {
     required this.downloading,
     required this.progress,
     this.error,
+    required this.requiereActualizacion,
+    required this.online,
   });
 
   final VoidCallback onDownload;
   final bool downloading;
   final double progress;
   final String? error;
+  final bool requiereActualizacion;
+  final bool online;
 
   @override
   Widget build(BuildContext context) {
@@ -297,14 +301,29 @@ class MapDownloadCard extends StatelessWidget {
         children: [
           const SoftIconCircle(icon: Icons.download_outlined),
           const SizedBox(height: 12),
-          const Text('Mapa del predio sin descargar',
-              textAlign: TextAlign.center, style: AppText.h3),
+          Text(
+            requiereActualizacion
+                ? 'Hay una actualización del mapa'
+                : 'Mapa del predio sin descargar',
+            textAlign: TextAlign.center,
+            style: AppText.h3,
+          ),
           const SizedBox(height: 6),
-          const Text(
-            'Conéctate a Internet para descargar el predio, sus lotes, celdas y trampas. Después podrás verlos sin conexión.',
+          Text(
+            requiereActualizacion
+                ? 'La copia guardada dejó de estar vigente. Descarga el paquete vigente para volver a usar el mapa.'
+                : 'Descarga el predio, sus lotes, celdas y trampas para verlos sin conexión.',
             textAlign: TextAlign.center,
             style: AppText.caption,
           ),
+          if (!online) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Conéctate a Internet para continuar.',
+              textAlign: TextAlign.center,
+              style: AppText.caption,
+            ),
+          ],
           if (error != null) ...[
             const SizedBox(height: 12),
             AlertBanner(title: 'No se pudo descargar', message: error),
@@ -316,7 +335,11 @@ class MapDownloadCard extends StatelessWidget {
                 trailing: '${(progress * 100).round()} %',
                 value: progress),
           ] else
-            SecondaryButton(label: 'Descargar Mapa', onPressed: onDownload),
+            SecondaryButton(
+              label:
+                  requiereActualizacion ? 'Actualizar mapa' : 'Descargar Mapa',
+              onPressed: online ? onDownload : null,
+            ),
         ],
       ),
     );

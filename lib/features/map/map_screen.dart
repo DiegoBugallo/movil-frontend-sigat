@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/routes.dart';
@@ -6,6 +8,7 @@ import '../../core/widgets/widgets.dart';
 import '../../data/app_services.dart';
 import '../../data/models/mapa_predio.dart';
 import '../../data/models/trap.dart';
+import '../../data/repositories/field_repositories.dart';
 import '../traps/trap_flow.dart';
 import '../visit/visit_controller.dart';
 import '../../shared/shared.dart';
@@ -20,65 +23,142 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final _visit = VisitController.instance;
 
   String? _checkedPredio;
+  String? _checkedLot;
+  EstadoMapaLocal _estado = EstadoMapaLocal.sinDescargar;
+  Timer? _vigenciaTimer;
+  bool _foreground = true;
   MapaPredio? _mapa;
   ({String layer, String? id, Map<String, dynamic> properties})? _selection;
   bool _checking = false;
+  bool _comprobacionPendiente = false;
   int _request = 0;
   bool _downloading = false;
   double _progress = 0;
   String? _downloadError;
 
+  bool get _mapaVisible => _foreground && ShellNav.tab.value == AppTab.mapa;
+
   @override
   void initState() {
     super.initState();
+    final binding = WidgetsBinding.instance;
+    _foreground = binding.lifecycleState == null ||
+        binding.lifecycleState == AppLifecycleState.resumed;
+    binding.addObserver(this);
     _visit.addListener(_onVisitChanged);
     AppServices.session.addListener(_onSessionChanged);
+    AppServices.isOnline.addListener(_onConnectivityChanged);
+    ShellNav.tab.addListener(_onMapVisibilityChanged);
     _onVisitChanged();
+    _onMapVisibilityChanged();
   }
 
   @override
   void dispose() {
+    _vigenciaTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _visit.removeListener(_onVisitChanged);
     AppServices.session.removeListener(_onSessionChanged);
+    AppServices.isOnline.removeListener(_onConnectivityChanged);
+    ShellNav.tab.removeListener(_onMapVisibilityChanged);
     super.dispose();
   }
 
-  void _onSessionChanged() {
-    _onVisitChanged(force: true);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _onMapVisibilityChanged();
   }
 
-  Future<void> _onVisitChanged({bool force = false}) async {
-    final predio = _visit.activeLot?.predioId;
-    if (!force && predio == _checkedPredio) {
-      if (mounted) setState(() {});
+  void _onMapVisibilityChanged() {
+    _vigenciaTimer?.cancel();
+    if (!_mapaVisible) return;
+    _comprobarMapa();
+    _vigenciaTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_mapa != null && AppServices.isOnline.value) _comprobarMapa();
+    });
+  }
+
+  void _onConnectivityChanged() {
+    if (!_mapaVisible) return;
+    setState(() {});
+    if (AppServices.isOnline.value) _comprobarMapa(repetirSiOcupado: true);
+  }
+
+  void _onSessionChanged() => _onVisitChanged(force: true);
+
+  void _onVisitChanged({bool force = false}) {
+    final lot = _visit.activeLot;
+    final predio = lot?.predioId;
+    final samePredio = !force && predio == _checkedPredio;
+    final changedLot = lot?.id != _checkedLot;
+    if (!samePredio) {
+      ++_request;
+      setState(() {
+        _checkedPredio = predio;
+        _checkedLot = lot?.id;
+        _estado = EstadoMapaLocal.sinDescargar;
+        _mapa = null;
+        _selection = null;
+        _checking = false;
+        _comprobacionPendiente = false;
+        _downloading = false;
+        _downloadError = null;
+      });
+    } else {
+      setState(() {
+        _checkedLot = lot?.id;
+        if (changedLot) _selection = null;
+      });
+    }
+    if (!samePredio || changedLot) _comprobarMapa(repetirSiOcupado: true);
+  }
+
+  Future<void> _comprobarMapa({bool repetirSiOcupado = false}) async {
+    final predio = _checkedPredio;
+    if (!_mapaVisible || predio == null) return;
+    if (_checking || _downloading) {
+      if (repetirSiOcupado) _comprobacionPendiente = true;
       return;
     }
+    _comprobacionPendiente = false;
     final request = ++_request;
-    setState(() {
-      _checkedPredio = predio;
-      _mapa = null;
-      _selection = null;
-      _checking = predio != null;
-      _downloading = false;
-      _downloadError = null;
-    });
-    if (predio == null) return;
+    setState(() => _checking = true);
 
     try {
       final maps = AppServices.maps;
-      final downloaded = await maps.isMapDownloaded(predio);
-      final mapa = downloaded ? await maps.getMapaLocal(predio) : null;
-      if (_isCurrent(request)) setState(() => _mapa = mapa);
+      final estado = await maps.estadoMapa(predio);
+      if (!_isCurrent(request)) return;
+      final mapa = estado == EstadoMapaLocal.disponible
+          ? _mapa ?? await maps.getMapaLocal(predio)
+          : null;
+      if (!_isCurrent(request)) return;
+      final actualizar = estado == EstadoMapaLocal.desactualizado;
+      setState(() {
+        // Una vez descartada la copia, una comprobación posterior puede
+        // encontrar solo que falta. Conserva el aviso hasta actualizarla.
+        if (estado != EstadoMapaLocal.sinDescargar ||
+            _estado != EstadoMapaLocal.desactualizado) {
+          _estado = estado;
+        }
+        _mapa = mapa;
+        if (mapa == null) _selection = null;
+        if (actualizar) _downloadError = null;
+      });
+      if (actualizar && _visit.focusedTrap != null) _visit.focusTrap(null);
     } catch (_) {
-      if (_isCurrent(request)) {
+      if (_isCurrent(request) && _mapa == null) {
         setState(() => _downloadError = 'No se pudo leer el mapa guardado.');
       }
     } finally {
-      if (_isCurrent(request)) setState(() => _checking = false);
+      if (_isCurrent(request)) {
+        setState(() => _checking = false);
+        if (_comprobacionPendiente) _comprobarMapa();
+      }
     }
   }
 
@@ -86,7 +166,7 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _download() async {
     final predio = _visit.activeLot?.predioId;
-    if (predio == null || _downloading) return;
+    if (predio == null || _checking || _downloading) return;
     final request = ++_request;
     setState(() {
       _downloading = true;
@@ -104,6 +184,8 @@ class _MapScreenState extends State<MapScreen> {
         _mapa = mapa;
         if (mapa == null) {
           _downloadError = 'No se encontró el mapa guardado. Intenta de nuevo.';
+        } else {
+          _estado = EstadoMapaLocal.disponible;
         }
       });
     } catch (error) {
@@ -111,7 +193,10 @@ class _MapScreenState extends State<MapScreen> {
         setState(() => _downloadError = error.toString());
       }
     } finally {
-      if (_isCurrent(request)) setState(() => _downloading = false);
+      if (_isCurrent(request)) {
+        setState(() => _downloading = false);
+        if (_comprobacionPendiente) _comprobarMapa();
+      }
     }
   }
 
@@ -343,7 +428,7 @@ class _MapScreenState extends State<MapScreen> {
         ),
       );
     }
-    if (_checking) {
+    if (_checking && _mapa == null) {
       return const AppLoader();
     }
     if (_mapa == null) {
@@ -354,6 +439,8 @@ class _MapScreenState extends State<MapScreen> {
             downloading: _downloading,
             progress: _progress,
             error: _downloadError,
+            requiereActualizacion: _estado == EstadoMapaLocal.desactualizado,
+            online: AppServices.isOnline.value,
           ),
         ),
       );

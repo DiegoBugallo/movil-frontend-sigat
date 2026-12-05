@@ -62,7 +62,12 @@ abstract class ReadingsRepository {
   });
 }
 
+enum EstadoMapaLocal { sinDescargar, disponible, desactualizado }
+
 abstract class MapRepository {
+  /// Comprueba la versión local contra los metadatos vigentes cuando hay red.
+  Future<EstadoMapaLocal> estadoMapa(String predioId);
+
   /// ¿El paquete de campo del predio está disponible en el dispositivo?
   Future<bool> isMapDownloaded(String predioId);
 
