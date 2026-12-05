@@ -2,6 +2,8 @@
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- SEGURIDAD: sin copias de seguridad automáticas (la cola local guarda datos de campo y la
          sesión), tráfico solo HTTPS en release (network_security_config). -->

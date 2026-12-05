@@ -176,14 +176,23 @@ class MapLegend extends StatelessWidget {
   }
 }
 
-/// Botones redondos de la derecha: +, −, capas, mi ubicación.
+/// Controles de zoom y visibilidad de capas.
 class MapControls extends StatelessWidget {
-  const MapControls(
-      {super.key, this.onZoomIn, this.onZoomOut, this.onLayers, this.onLocate});
+  const MapControls({
+    super.key,
+    this.onZoomIn,
+    this.onZoomOut,
+    this.onLayers,
+    this.onLocate,
+    this.onBackground,
+    this.webBackground = false,
+  });
   final VoidCallback? onZoomIn;
   final VoidCallback? onZoomOut;
   final VoidCallback? onLayers;
   final VoidCallback? onLocate;
+  final VoidCallback? onBackground;
+  final bool webBackground;
 
   Widget _btn(IconData icon, String tip, VoidCallback? onTap, {Color? color}) =>
       Padding(
@@ -204,8 +213,14 @@ class MapControls extends StatelessWidget {
           _btn(Icons.add, 'Acercar', onZoomIn),
           _btn(Icons.remove, 'Alejar', onZoomOut),
           _btn(Icons.layers_outlined, 'Capas', onLayers),
-          _btn(Icons.my_location, 'Mi ubicación', onLocate,
-              color: AppColors.info),
+          if (onBackground != null)
+            _btn(
+              webBackground ? Icons.public : Icons.map_outlined,
+              webBackground ? 'Usar fondo sin conexión' : 'Usar fondo web',
+              onBackground,
+            ),
+          if (onLocate != null)
+            _btn(Icons.my_location, 'Mi ubicación', onLocate),
         ],
       );
 }
@@ -258,7 +273,7 @@ class MapOfflineBanner extends StatelessWidget {
       );
 }
 
-/// S04d — "Mapa satelital no descargado".
+/// Descarga del paquete de campo para usar el mapa sin conexión.
 class MapDownloadCard extends StatelessWidget {
   const MapDownloadCard({
     super.key,
@@ -282,11 +297,11 @@ class MapDownloadCard extends StatelessWidget {
         children: [
           const SoftIconCircle(icon: Icons.download_outlined),
           const SizedBox(height: 12),
-          const Text('Mapa satelital no descargado',
+          const Text('Mapa del predio sin descargar',
               textAlign: TextAlign.center, style: AppText.h3),
           const SizedBox(height: 6),
           const Text(
-            'Los límites de lotes y trampas siguen disponibles. Descargue el mapa con conexión antes de la próxima visita.',
+            'Conéctate a Internet para descargar el predio, sus lotes, celdas y trampas. Después podrás verlos sin conexión.',
             textAlign: TextAlign.center,
             style: AppText.caption,
           ),

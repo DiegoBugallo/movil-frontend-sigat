@@ -63,7 +63,7 @@ abstract class ReadingsRepository {
 }
 
 abstract class MapRepository {
-  /// ¿El mosaico satelital del predio está descargado en el dispositivo?
+  /// ¿El paquete de campo del predio está disponible en el dispositivo?
   Future<bool> isMapDownloaded(String predioId);
 
   /// Descarga el mapa (requiere conexión). `onProgress` de 0 a 1.
