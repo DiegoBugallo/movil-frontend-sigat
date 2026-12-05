@@ -1,0 +1,14 @@
+{
+  "version": 8,
+  "name": "SIGAT Offline",
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#EEF1EB"
+      }
+    }
+  ]
+}

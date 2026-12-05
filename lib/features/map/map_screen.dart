@@ -8,9 +8,10 @@ import '../../data/models/trap.dart';
 import '../traps/trap_flow.dart';
 import '../visit/visit_controller.dart';
 import '../../shared/shared.dart';
+import 'offline_predio_map.dart';
 
 /// S04 — Mapa del predio (pestaña "Mapa").
-/// El fondo es provisional (`MapPlaceholder`); todo lo demás ya funciona.
+/// Fondo cartográfico local con MapLibre; conserva el flujo de inspección.
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
 
@@ -81,7 +82,9 @@ class _MapScreenState extends State<MapScreen> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        const MapPlaceholder(),
+        const Positioned.fill(
+          child: OfflinePredioMap(),
+        ),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(12),
