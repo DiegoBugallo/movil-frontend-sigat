@@ -391,6 +391,7 @@ class TrapMapSheet extends StatelessWidget {
     required this.lotName,
     required this.onViewTrap,
     this.onClose,
+    this.onRoute,
     this.actionLabel = 'Ver trampa',
     this.headline,
   });
@@ -398,6 +399,7 @@ class TrapMapSheet extends StatelessWidget {
   final String lotName;
   final VoidCallback onViewTrap;
   final VoidCallback? onClose;
+  final VoidCallback? onRoute;
   final String actionLabel;
 
   /// Texto pequeño arriba (ej. "Siguiente trampa del recorrido").
@@ -448,8 +450,16 @@ class TrapMapSheet extends StatelessWidget {
                   icon: Icons.check),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           PrimaryButton(label: actionLabel, onPressed: onViewTrap),
+          if (onRoute != null) ...[
+            const SizedBox(height: 12),
+            SecondaryButton(
+              label: 'Realizar recorrido',
+              icon: Icons.directions_walk,
+              onPressed: onRoute,
+            ),
+          ],
         ],
       ),
     );

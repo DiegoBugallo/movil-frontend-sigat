@@ -3,15 +3,17 @@ package com.example.vigilancia_durazno
 import android.Manifest
 import android.content.pm.PackageManager
 import android.location.LocationManager
-import androidx.core.location.LocationManagerCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 
 class MainActivity : FlutterActivity() {
     private var offlineChannel: MethodChannel? = null
     private var mapLocationChannel: MethodChannel? = null
+    private var mapGpsChannel: EventChannel? = null
+    private var mapGpsUpdates: MapGpsUpdates? = null
     private var locationPermissionResult: MethodChannel.Result? = null
 
     private companion object {
@@ -28,6 +30,13 @@ class MainActivity : FlutterActivity() {
                 } else {
                     result.notImplemented()
                 }
+            }
+        }
+        getSystemService(LocationManager::class.java)?.let { manager ->
+            val updates = MapGpsUpdates(manager)
+            mapGpsUpdates = updates
+            mapGpsChannel = EventChannel(messenger, "sigat/map_gps_updates").also {
+                it.setStreamHandler(updates)
             }
         }
         val offlineKey by lazy { androidOfflineKey(applicationContext) }
@@ -54,22 +63,26 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun hasLocationPermission(): Boolean =
-        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    private fun hasPreciseLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun locationStatus(): String {
-        if (!hasLocationPermission()) return "denied"
-        val manager = getSystemService(LocationManager::class.java)
-        return if (manager != null && LocationManagerCompat.isLocationEnabled(manager)) {
-            "available"
-        } else {
-            "disabled"
+        if (!hasPreciseLocationPermission()) {
+            return if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                "approximate"
+            } else {
+                "denied"
+            }
         }
+
+        val manager = getSystemService(LocationManager::class.java) ?: return "unavailable"
+        val providers = manager.mapLocationProviders()
+        if (providers.isEmpty()) return "unavailable"
+        return if (providers.any { manager.isProviderEnabled(it) }) "available" else "disabled"
     }
 
     private fun requestForegroundLocation(result: MethodChannel.Result) {
-        if (hasLocationPermission()) {
+        if (hasPreciseLocationPermission()) {
             result.success(locationStatus())
             return
         }
@@ -105,6 +118,10 @@ class MainActivity : FlutterActivity() {
         offlineChannel = null
         mapLocationChannel?.setMethodCallHandler(null)
         mapLocationChannel = null
+        mapGpsChannel?.setStreamHandler(null)
+        mapGpsChannel = null
+        mapGpsUpdates?.onCancel(null)
+        mapGpsUpdates = null
         locationPermissionResult?.error("location_request_cancelled", null, null)
         locationPermissionResult = null
         super.cleanUpFlutterEngine(flutterEngine)

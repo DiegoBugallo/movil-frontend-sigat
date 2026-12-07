@@ -12,6 +12,7 @@ import '../../app/shell_nav.dart';
 import '../../data/app_services.dart';
 import '../../data/models/mapa_predio.dart';
 import '../../shared/widgets/map_overlays.dart';
+import 'recorrido_mapa.dart';
 
 class OfflinePredioMap extends StatefulWidget {
   const OfflinePredioMap({
@@ -19,12 +20,20 @@ class OfflinePredioMap extends StatefulWidget {
     required this.mapa,
     required this.onFeatureTap,
     required this.selection,
+    this.routeTarget,
+    this.onRouteStatus,
   });
 
   final MapaPredio mapa;
-  final void Function(String layer, Map<String, dynamic> properties, String? id)
-      onFeatureTap;
+  final void Function(
+    String layer,
+    Map<String, dynamic> properties,
+    String? id,
+    LatLng coordinates,
+  ) onFeatureTap;
   final ({String layer, String? id})? selection;
+  final LatLng? routeTarget;
+  final void Function(int? meters, String? status)? onRouteStatus;
 
   @override
   State<OfflinePredioMap> createState() => _OfflinePredioMapState();
@@ -41,6 +50,8 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
 
   static const _baseAsset = 'assets/maps/base.geojson';
   static const _selectionSource = 'seleccion';
+  static const _guidanceSource = 'guia-en-campo';
+  static const _gpsChannel = EventChannel('sigat/map_gps_updates');
   static const _selectionAreaPulse = 'seleccion-area-negra';
   static const _selectionTrapPulse = 'seleccion-trampa-negra';
   static const _locationChannel = MethodChannel('sigat/map_location');
@@ -53,9 +64,15 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
   bool _ready = false;
   int _tapSequence = 0;
   bool _requestingLocation = false;
-  bool _locationEnabled = false;
+  bool _showMyLocation = false;
+  bool _gpsAuthorized = false;
   bool _centerOnFix = false;
   LatLng? _lastFix;
+  String? _gpsStatus;
+  StreamSubscription<dynamic>? _gpsSubscription;
+  Timer? _gpsExpiry;
+  Timer? _gpsWaiting;
+  bool _gpsStopping = false;
   bool _initialCameraSet = false;
   bool _preferWeb = true;
   bool _loadingWebStyle = false;
@@ -91,6 +108,9 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _gpsExpiry?.cancel();
+    _gpsWaiting?.cancel();
+    _gpsSubscription?.cancel();
     _selectionPulse?.cancel();
     ShellNav.tab.removeListener(_onTabChanged);
     AppServices.isOnline.removeListener(_onNetworkChanged);
@@ -110,18 +130,16 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appActive = state == AppLifecycleState.resumed;
+    _appActive = state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    _syncGpsSubscription();
     if (_ready) _syncSelection();
     if (_appActive) _maybeLoadWebBackground();
   }
 
   void _onTabChanged() {
-    setState(() {
-      if (!_mapTabVisible) {
-        _lastFix = null;
-        _centerOnFix = false;
-      }
-    });
+    setState(() {});
+    _syncGpsSubscription();
     if (_ready) _syncSelection();
     if (_mapTabVisible) _maybeLoadWebBackground();
   }
@@ -183,14 +201,19 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
       final local = jsonDecode((await _style).style) as Map<String, dynamic>;
       final webSources = web['sources'] as Map<String, dynamic>;
       final localSources = local['sources'] as Map<String, dynamic>;
-      for (final layer in [..._layerNames.keys, _selectionSource]) {
+      for (final layer in [
+        ..._layerNames.keys,
+        _selectionSource,
+        _guidanceSource,
+      ]) {
         webSources[layer] = localSources[layer];
       }
       (web['layers'] as List).addAll(
         (local['layers'] as List).where(
           (layer) =>
               _layerNames.containsKey(layer['source']) ||
-              layer['source'] == _selectionSource,
+              layer['source'] == _selectionSource ||
+              layer['source'] == _guidanceSource,
         ),
       );
       if (!mounted ||
@@ -229,51 +252,204 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _locate() async {
-    if (_requestingLocation) return;
+  void _locate() {
+    _showMyLocation = true;
+    _centerOnFix = true;
+    if (_lastFix == null && _gpsWaiting == null) _stopGps();
+    _requestGps();
+  }
+
+  Future<void> _requestGps() async {
+    if (!_supportsLocation || _requestingLocation || !_mapTabVisible) return;
     _requestingLocation = true;
     try {
       final status = await _locationChannel.invokeMethod<String>(
         'requestForegroundLocation',
       );
       if (!mounted || !_mapTabVisible) return;
-      if (status != 'available') {
-        setState(() {
-          _locationEnabled = false;
-          _lastFix = null;
-          _centerOnFix = false;
-        });
-        _mapMessage(status == 'disabled'
-            ? 'Activa la ubicación del teléfono e inténtalo de nuevo.'
-            : 'Permite el acceso a tu ubicación en los ajustes de SIGAT.');
-        return;
-      }
-      final fix = _lastFix;
-      if (fix != null) {
-        await _controller?.animateCamera(CameraUpdate.newLatLng(fix));
-      } else {
-        setState(() {
-          _locationEnabled = true;
-          _centerOnFix = true;
-        });
-        _mapMessage('Buscando tu ubicación…');
+      _gpsAuthorized = status == 'available';
+      _gpsStatus = switch (status) {
+        'available' => null,
+        'disabled' => 'Activa la ubicación del teléfono y toca Mi ubicación.',
+        'approximate' => 'Permite la ubicación precisa de SIGAT en Ajustes.',
+        'denied' => 'Permite el acceso a la ubicación de SIGAT en Ajustes.',
+        _ => 'El GPS del teléfono no está disponible.',
+      };
+      _syncGpsSubscription();
+      await _updateGuidance();
+      if (mounted && widget.routeTarget == null && _lastFix == null) {
+        _mapMessage(_gpsStatus ?? 'Buscando señal GPS…');
       }
     } on PlatformException {
       if (mounted && _mapTabVisible) {
-        _mapMessage('No se pudo obtener la ubicación del teléfono.');
+        _gpsStatus =
+            'No se pudo iniciar el GPS. Toca Mi ubicación para reintentar.';
+        _notifyRouteStatus();
+        if (widget.routeTarget == null) _mapMessage(_gpsStatus!);
       }
     } finally {
       _requestingLocation = false;
     }
   }
 
-  void _onLocationUpdated(UserLocation location) {
-    if (!_mapTabVisible || !_locationEnabled) return;
-    _lastFix = location.position;
-    if (_centerOnFix) {
-      _centerOnFix = false;
-      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
-      _controller?.animateCamera(CameraUpdate.newLatLng(location.position));
+  void _syncGpsSubscription() {
+    final wantsGps = _appActive &&
+        _mapTabVisible &&
+        _gpsAuthorized &&
+        (_showMyLocation || widget.routeTarget != null);
+    if (!wantsGps) {
+      _stopGps();
+      _lastFix = null;
+      _updateGuidance();
+      return;
+    }
+    if (_gpsStopping || _gpsSubscription != null) return;
+    _gpsWaiting = Timer(const Duration(seconds: 25), () {
+      _gpsWaiting = null;
+      _gpsStatus = _lastFix == null
+          ? 'Aún no hay señal GPS. Acércate a un lugar abierto.'
+          : 'Última posición reciente · esperando una actualización.';
+      _updateGuidance();
+      if (mounted && _mapTabVisible && widget.routeTarget == null) {
+        _mapMessage(_gpsStatus!);
+      }
+    });
+    _gpsSubscription = _gpsChannel.receiveBroadcastStream().listen(
+          _onGpsEvent,
+          onError: (Object error) {
+            _lastFix = null;
+            _gpsExpiry?.cancel();
+            _gpsWaiting?.cancel();
+            _gpsWaiting = null;
+            _gpsStatus =
+                error is PlatformException && error.code == 'gps_permission'
+                    ? 'Permite la ubicación precisa de SIGAT en Ajustes.'
+                    : 'GPS no disponible. Toca Mi ubicación para reintentar.';
+            _updateGuidance();
+            if (mounted && _mapTabVisible && widget.routeTarget == null) {
+              _mapMessage(_gpsStatus!);
+            }
+          },
+          onDone: () => _gpsSubscription = null,
+        );
+  }
+
+  Future<void> _stopGps() async {
+    _gpsExpiry?.cancel();
+    _gpsWaiting?.cancel();
+    _gpsWaiting = null;
+    final subscription = _gpsSubscription;
+    if (subscription == null) return;
+    _gpsSubscription = null;
+    _gpsStopping = true;
+    try {
+      await subscription.cancel();
+    } finally {
+      _gpsStopping = false;
+      if (mounted && _appActive && _mapTabVisible && _gpsAuthorized) {
+        _syncGpsSubscription();
+      }
+    }
+  }
+
+  void _onGpsEvent(dynamic event) {
+    if (!mounted || !_appActive || !_mapTabVisible || event is! Map) return;
+    final fix = puntoGeoJson([event['lng'], event['lat']]);
+    _gpsExpiry?.cancel();
+    _lastFix = fix;
+    if (fix == null) {
+      _gpsStatus = event['status'] == 'disabled'
+          ? 'Activa la ubicación del teléfono para continuar.'
+          : null;
+    } else {
+      final cached = event['cached'] == true;
+      final accuracy = event['accuracy'];
+      if (!cached) {
+        _gpsWaiting?.cancel();
+        _gpsWaiting = null;
+      }
+      _gpsStatus = cached
+          ? 'Última posición reciente · esperando GPS en vivo.'
+          : accuracy is num && accuracy > 50
+              ? 'Precisión del teléfono: ±${accuracy.round()} m.'
+              : null;
+      if (cached && widget.routeTarget == null && _centerOnFix) {
+        _mapMessage(_gpsStatus!);
+      }
+      final age = event['ageMs'] is num ? (event['ageMs'] as num).toInt() : 0;
+      final remaining = math.max(0, (cached ? 60000 : 20000) - age);
+      _gpsExpiry = Timer(Duration(milliseconds: remaining), () {
+        _lastFix = null;
+        _gpsStatus = 'Se perdió la señal GPS. Esperando una posición nueva…';
+        _updateGuidance();
+        if (mounted && _mapTabVisible && widget.routeTarget == null) {
+          _mapMessage(_gpsStatus!);
+        }
+      });
+    }
+    _updateGuidance();
+  }
+
+  void _notifyRouteStatus() {
+    final target = widget.routeTarget;
+    if (target == null) return;
+    final fix = _lastFix;
+    final meters = fix == null ? null : distanciaRectaMetros(fix, target);
+    final status = _gpsStatus;
+    // El destino también puede cambiar durante la reconstrucción del padre.
+    scheduleMicrotask(() {
+      if (mounted && widget.routeTarget == target) {
+        widget.onRouteStatus?.call(meters, status);
+      }
+    });
+  }
+
+  Future<void> _updateGuidance() async {
+    _notifyRouteStatus();
+    final controller = _controller;
+    if (!_ready || controller == null) return;
+    final fix = _lastFix;
+    final target = widget.routeTarget;
+    try {
+      await controller.setGeoJsonSource(
+        _guidanceSource,
+        guiaGeoJson(fix, target),
+      );
+    } on PlatformException catch (error) {
+      if (!mounted || !_ready || error.code == 'STYLE_NOT_READY') return;
+      rethrow;
+    }
+    if (!mounted ||
+        !_ready ||
+        !_centerOnFix ||
+        fix == null ||
+        _lastFix != fix ||
+        widget.routeTarget != target ||
+        !_mapTabVisible) {
+      return;
+    }
+    _centerOnFix = false;
+    if (target == null || distanciaRectaMetros(fix, target) < 10) {
+      await controller.animateCamera(CameraUpdate.newLatLng(fix));
+    } else {
+      await controller.animateCamera(
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(
+            southwest: LatLng(
+              math.min(fix.latitude, target.latitude),
+              math.min(fix.longitude, target.longitude),
+            ),
+            northeast: LatLng(
+              math.max(fix.latitude, target.latitude),
+              math.max(fix.longitude, target.longitude),
+            ),
+          ),
+          left: 24,
+          right: 66,
+          top: 125,
+          bottom: 150,
+        ),
+      );
     }
   }
 
@@ -297,6 +473,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
         'type': 'geojson',
         'data': const ColeccionGeo([]).toGeoJson(),
       },
+      _guidanceSource: {'type': 'geojson', 'data': guiaGeoJson(null, null)},
     };
     (style['layers'] as List).addAll([
       if (hasBase) ...[
@@ -307,7 +484,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
           'filter': [
             '==',
             ['geometry-type'],
-            'Polygon'
+            'Polygon',
           ],
           'paint': {
             'fill-color': [
@@ -330,7 +507,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
           'filter': [
             '==',
             ['get', 'clase'],
-            'vía'
+            'vía',
           ],
           'layout': {'line-cap': 'round', 'line-join': 'round'},
           'paint': {
@@ -344,8 +521,8 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
               15,
               4.0,
               20,
-              15.0
-            ]
+              15.0,
+            ],
           },
         },
         {
@@ -355,7 +532,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
           'filter': [
             '==',
             ['geometry-type'],
-            'LineString'
+            'LineString',
           ],
           'layout': {'line-cap': 'round', 'line-join': 'round'},
           'paint': {
@@ -421,6 +598,50 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
         'circle-stroke-color': '#FFFFFF',
         'circle-stroke-width': 2.5,
       }),
+      {
+        'id': 'recorrido-en-campo',
+        'source': _guidanceSource,
+        'type': 'line',
+        'filter': [
+          '==',
+          ['get', 'tipo'],
+          'recorrido',
+        ],
+        'layout': {'line-cap': 'round'},
+        'paint': {
+          'line-color': '#1456A5',
+          'line-width': 4,
+          'line-dasharray': [2, 1],
+        },
+      },
+      {
+        'id': 'posicion-y-destino',
+        'source': _guidanceSource,
+        'type': 'circle',
+        'filter': [
+          '==',
+          ['geometry-type'],
+          'Point',
+        ],
+        'paint': {
+          'circle-color': [
+            'match',
+            ['get', 'tipo'],
+            'destino',
+            '#7A3090',
+            '#1976D2',
+          ],
+          'circle-radius': [
+            'match',
+            ['get', 'tipo'],
+            'destino',
+            5,
+            8,
+          ],
+          'circle-stroke-color': '#FFFFFF',
+          'circle-stroke-width': 2,
+        },
+      },
     ]);
     return (style: jsonEncode(style), hasBase: hasBase);
   }
@@ -438,7 +659,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
         'filter': [
           '==',
           ['geometry-type'],
-          geometryType
+          geometryType,
         ],
         'paint': paint,
         if (type == 'line')
@@ -507,7 +728,17 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
   void didUpdateWidget(covariant OfflinePredioMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_ready && oldWidget.selection != widget.selection) {
-      _syncSelection(centerTrap: true);
+      _syncSelection(
+        centerTrap: oldWidget.routeTarget == widget.routeTarget &&
+            widget.routeTarget == null,
+      );
+    }
+    if (oldWidget.routeTarget != widget.routeTarget) {
+      _centerOnFix = widget.routeTarget != null;
+      _gpsStatus = null;
+      _syncGpsSubscription();
+      if (widget.routeTarget != null) _requestGps();
+      _updateGuidance();
     }
   }
 
@@ -605,7 +836,8 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     _initialCameraSet = true;
     _webStyleTimeout?.cancel();
     setState(() => _ready = true);
-    await _syncSelection(centerTrap: firstStyle);
+    await _syncSelection(centerTrap: firstStyle && widget.routeTarget == null);
+    if (mounted) await _updateGuidance();
     if (mounted && (firstStyle || _loadWebWhenReady)) _maybeLoadWebBackground();
   }
 
@@ -624,7 +856,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
       );
       if (!mounted || tap != _tapSequence) return;
       if (traps.isNotEmpty) {
-        _notifyFeature('trampas', traps.first, 'tram_id');
+        _notifyFeature('trampas', traps.first, 'tram_id', coordinates);
         return;
       }
     }
@@ -639,19 +871,32 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
       if (!mounted || tap != _tapSequence) return;
       if (features.isNotEmpty) {
         _notifyFeature(
-            layer, features.first, layer == 'lotes' ? 'lote_id' : 'pred_id');
+          layer,
+          features.first,
+          layer == 'lotes' ? 'lote_id' : 'pred_id',
+          coordinates,
+        );
         return;
       }
     }
   }
 
-  void _notifyFeature(String layer, Object? feature, String key) {
+  void _notifyFeature(
+    String layer,
+    Object? feature,
+    String key,
+    LatLng coordinates,
+  ) {
     if (feature is! Map) return;
     final raw = feature['properties'];
     final properties =
         raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
     widget.onFeatureTap(
-        layer, properties, (properties[key] ?? feature['id'])?.toString());
+      layer,
+      properties,
+      (properties[key] ?? feature['id'])?.toString(),
+      coordinates,
+    );
   }
 
   void _showLayers() {
@@ -712,11 +957,6 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
             MapLibreMap(
               styleString: _webStyle ?? snapshot.data!.style,
               initialCameraPosition: CameraPosition(target: center, zoom: 15),
-              myLocationEnabled: _supportsLocation &&
-                  _locationEnabled &&
-                  _mapTabVisible &&
-                  (ModalRoute.isCurrentOf(context) ?? true),
-              onUserLocationUpdated: _onLocationUpdated,
               compassEnabled: false,
               rotateGesturesEnabled: false,
               tiltGesturesEnabled: false,

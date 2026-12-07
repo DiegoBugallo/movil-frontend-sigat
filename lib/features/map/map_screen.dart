@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
 
 import '../../app/routes.dart';
 import '../../app/shell_nav.dart';
@@ -13,6 +15,7 @@ import '../traps/trap_flow.dart';
 import '../visit/visit_controller.dart';
 import '../../shared/shared.dart';
 import 'offline_predio_map.dart';
+import 'recorrido_mapa.dart';
 
 /// S04 — Mapa del predio (pestaña "Mapa").
 /// Fondo cartográfico local con MapLibre; conserva el flujo de inspección.
@@ -32,7 +35,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Timer? _vigenciaTimer;
   bool _foreground = true;
   MapaPredio? _mapa;
-  ({String layer, String? id, Map<String, dynamic> properties})? _selection;
+  ({
+    String layer,
+    String? id,
+    Map<String, dynamic> properties,
+    LatLng? point
+  })? _selection;
+  ({String layer, String? id, LatLng point, String label})? _recorrido;
+  int? _metrosRecorrido;
+  String? _estadoGps;
+
+  bool get _puedeUsarGps =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   bool _checking = false;
   bool _comprobacionPendiente = false;
   int _request = 0;
@@ -104,6 +118,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _estado = EstadoMapaLocal.sinDescargar;
         _mapa = null;
         _selection = null;
+        _recorrido = null;
         _checking = false;
         _comprobacionPendiente = false;
         _downloading = false;
@@ -112,7 +127,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     } else {
       setState(() {
         _checkedLot = lot?.id;
-        if (changedLot) _selection = null;
+        if (changedLot) {
+          _selection = null;
+          _recorrido = null;
+        }
       });
     }
     if (!samePredio || changedLot) _comprobarMapa(repetirSiOcupado: true);
@@ -146,7 +164,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           _estado = estado;
         }
         _mapa = mapa;
-        if (mapa == null) _selection = null;
+        if (mapa == null) {
+          _selection = null;
+          _recorrido = null;
+        }
         if (actualizar) _downloadError = null;
       });
       if (actualizar && _visit.focusedTrap != null) _visit.focusTrap(null);
@@ -203,8 +224,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void _selectFeature(
     String layer,
     Map<String, dynamic> properties,
-    String? id,
-  ) {
+    String? id, [
+    LatLng? coordinates,
+  ]) {
     if (layer == 'trampas' && id != null) {
       for (final trap in _visit.activeTraps) {
         if (trap.lotId == _visit.activeLot?.id && trap.id == id) {
@@ -215,12 +237,82 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
     _visit.focusTrap(null);
-    setState(() => _selection = (layer: layer, id: id, properties: properties));
+    setState(
+      () => _selection = (
+        layer: layer,
+        id: id,
+        properties: properties,
+        point: coordinates,
+      ),
+    );
   }
 
   void _selectPredio() {
     final predio = _mapa!.predio;
     _selectFeature('predio', predio.properties, predio.id?.toString());
+  }
+
+  void _iniciarRecorrido(String layer, String? id, LatLng point, String label) {
+    setState(() {
+      _recorrido = (layer: layer, id: id, point: point, label: label);
+      _metrosRecorrido = null;
+      _estadoGps = null;
+    });
+  }
+
+  void _actualizarRecorrido(int? metros, String? estado) {
+    if (_recorrido == null ||
+        (_metrosRecorrido == metros && _estadoGps == estado)) {
+      return;
+    }
+    setState(() {
+      _metrosRecorrido = metros;
+      _estadoGps = estado;
+    });
+  }
+
+  LatLng? _puntoTrampa(String? id) {
+    if (id == null) return null;
+    final feature = _mapa?.trampas.features
+        .where(
+          (item) => (item.properties['tram_id'] ?? item.id)?.toString() == id,
+        )
+        .firstOrNull;
+    return puntoGeoJson(feature?.geometry?['coordinates']);
+  }
+
+  Widget _recorridoCard(String label) {
+    final metros = _metrosRecorrido;
+    return MapFloatingCard(
+      padding: const EdgeInsets.only(left: 14, top: 6, bottom: 6, right: 4),
+      child: Row(
+        children: [
+          const Icon(Icons.directions_walk),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Recorrido a $label', style: AppText.h3),
+                Text(
+                  metros == null
+                      ? _estadoGps ?? 'Buscando señal GPS…'
+                      : 'Aprox. $metros m en línea recta',
+                  style: AppText.caption,
+                ),
+                if (metros != null && _estadoGps != null)
+                  Text(_estadoGps!, style: AppText.micro),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Finalizar recorrido',
+            onPressed: () => setState(() => _recorrido = null),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _featureSheet(MapaPredio map) {
@@ -231,6 +323,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final String title;
     VoidCallback? onDetail;
     String? detailLabel;
+    LatLng? routeTarget;
     switch (selection.layer) {
       case 'predio':
         title = (properties['pred_nombre'] ??
@@ -269,8 +362,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ];
         onDetail = _selectPredio;
         detailLabel = 'Ver predio';
+        final geometry = map.lotes.features
+            .where(
+              (item) =>
+                  (item.properties['lote_id'] ?? item.id)?.toString() ==
+                  selection.id,
+            )
+            .firstOrNull
+            ?.geometry;
+        routeTarget = selection.point ?? puntoDelLimite(geometry);
       default:
         title = properties['tram_codigo']?.toString() ?? 'Trampa';
+        routeTarget = _puntoTrampa(selection.id);
         final lotId = properties['lote_id']?.toString();
         final lot = map.lotes.features
             .where((item) =>
@@ -298,15 +401,30 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(children: [
-            Expanded(child: Text(title, style: AppText.h3)),
-            IconButton(
-              tooltip: 'Cerrar ficha',
-              onPressed: () => setState(() => _selection = null),
-              icon: const Icon(Icons.close),
-            ),
-          ]),
+          Row(
+            children: [
+              Expanded(child: Text(title, style: AppText.h3)),
+              IconButton(
+                tooltip: 'Cerrar ficha',
+                onPressed: () => setState(() => _selection = null),
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
           if (rows.isNotEmpty) InfoTableCard(rows: rows),
+          if (_puedeUsarGps && routeTarget != null) ...[
+            const SizedBox(height: 14),
+            SecondaryButton(
+              label: 'Realizar recorrido',
+              icon: Icons.directions_walk,
+              onPressed: () => _iniciarRecorrido(
+                selection.layer,
+                selection.id,
+                routeTarget!,
+                title,
+              ),
+            ),
+          ],
           if (onDetail != null)
             TextButton(onPressed: onDetail, child: Text(detailLabel!)),
         ],
@@ -319,6 +437,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final lot = _visit.activeLot;
     final focused = _visit.focusedTrap;
     final selected = _selection;
+    final recorrido = _recorrido;
+    final mostrarTrampa = focused != null &&
+        (recorrido?.layer != 'trampas' || recorrido?.id != focused.id);
+    final mostrarFicha = selected != null &&
+        (recorrido?.layer != selected.layer || recorrido?.id != selected.id);
+    final puntoTrampa = focused == null
+        ? null
+        : _puntoTrampa(focused.id) ?? puntoGeoJson([focused.lng, focused.lat]);
 
     return Stack(
       fit: StackFit.expand,
@@ -329,6 +455,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               key: ObjectKey(mapa),
               mapa: mapa,
               onFeatureTap: _selectFeature,
+              routeTarget: recorrido?.point,
+              onRouteStatus: _actualizarRecorrido,
               selection: focused == null
                   ? (selected == null
                       ? null
@@ -365,7 +493,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
                 Expanded(child: _middle(lot != null)),
                 if (lot != null && _mapa != null) ...[
-                  if (focused != null) ...[
+                  if (mostrarTrampa) ...[
                     TrapMapSheet(
                       trap: focused,
                       lotName: lot.name,
@@ -373,6 +501,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           ? 'Siguiente trampa del recorrido'
                           : null,
                       onClose: () => _visit.focusTrap(null),
+                      onRoute: _puedeUsarGps && puntoTrampa != null
+                          ? () => _iniciarRecorrido(
+                                'trampas',
+                                focused.id,
+                                puntoTrampa,
+                                focused.label,
+                              )
+                          : null,
                       // Al llegar a la trampa se escanea (o se usa "Ingresar código ICA").
                       actionLabel:
                           _visit.stateOf(focused) == TrapVisitState.pendiente
@@ -384,8 +520,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           : _openTrap(focused),
                     ),
                     const SizedBox(height: 10),
-                  ] else if (selected != null) ...[
+                  ] else if (mostrarFicha) ...[
                     _featureSheet(_mapa!),
+                    const SizedBox(height: 10),
+                  ] else if (recorrido != null) ...[
+                    _recorridoCard(recorrido.label),
                     const SizedBox(height: 10),
                   ],
                   MapActionBar(
