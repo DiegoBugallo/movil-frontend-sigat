@@ -226,29 +226,45 @@ class ApiMapRepository implements MapRepository {
   final ApiClient _api;
   final PaqueteCampoStore _store;
 
-  /// Hay un paquete guardado y, si hay red, sigue siendo la versión vigente del servidor. Si el
-  /// servidor trae otra versión o hash (o el paquete quedó invalidado), la copia local se borra.
-  /// Sin respuesta del servidor se considera descargado si hay copia.
   @override
-  Future<bool> isMapDownloaded(String predioId) async {
+  Future<bool> isMapDownloaded(String predioId) async =>
+      await estadoMapa(predioId) == EstadoMapaLocal.disponible;
+
+  @override
+  Future<EstadoMapaLocal> estadoMapa(String predioId) async {
     final sesion = AppServices.session.value;
     final dueno = _yo;
     final local = await _store.leer(predioId, owner: dueno);
     bool mismaSesion() => identical(sesion, AppServices.session.value);
-    if (local == null || !mismaSesion()) return false;
-    if (!AppServices.isOnline.value) return true;
+    if (local == null || !mismaSesion()) return EstadoMapaLocal.sinDescargar;
+    if (!AppServices.isOnline.value) return EstadoMapaLocal.disponible;
     try {
-      final json = await _api
-          .get('/predios/${Uri.encodeComponent(predioId)}/paquete-campo');
-      if (!mismaSesion()) return false;
-      final info = PaqueteCampo.fromApi(json ?? const <String, dynamic>{});
-      if (local.coincide(info)) return true;
-      await _store.borrar(predioId, owner: dueno);
-      return false;
-    } on ApiException {
-      return mismaSesion();
+      try {
+        final json = await _api
+            .get('/predios/${Uri.encodeComponent(predioId)}/paquete-campo');
+        if (!mismaSesion()) return EstadoMapaLocal.sinDescargar;
+        final info = PaqueteCampo.fromApi(json ?? const <String, dynamic>{});
+        if (local.coincide(info)) return EstadoMapaLocal.disponible;
+      } on ApiException catch (error) {
+        if (!mismaSesion()) return EstadoMapaLocal.sinDescargar;
+        // Conserva la copia si la comprobación falla temporalmente. Un rechazo
+        // de acceso o la falta de un programa vigente sí invalidan su uso.
+        if (error.status != 403 &&
+            error.status != 404 &&
+            error.code != 'SIN_PROGRAMA_VIGENTE') {
+          return EstadoMapaLocal.disponible;
+        }
+      }
+      final borrada = await _store.borrarSiEs(predioId, local, owner: dueno);
+      if (!mismaSesion()) return EstadoMapaLocal.sinDescargar;
+      if (!borrada && await _store.leer(predioId, owner: dueno) != null) {
+        return mismaSesion()
+            ? EstadoMapaLocal.disponible
+            : EstadoMapaLocal.sinDescargar;
+      }
+      return EstadoMapaLocal.desactualizado;
     } on SinSesionException {
-      return false;
+      return EstadoMapaLocal.sinDescargar;
     }
   }
 
@@ -285,19 +301,12 @@ class ApiMapRepository implements MapRepository {
       onProgress?.call(1);
       return;
     }
-    final respuesta = await _llamar(
-        'El paquete de campo',
-        () => _api.getCondicional('/predios/$id/paquete-campo/contenido',
-            etag: local?.etag));
+    final respuesta = await _llamar('El paquete de campo',
+        () => _api.getCondicional('/predios/$id/paquete-campo/contenido'));
     onProgress?.call(0.8);
     exigirSesionInicial();
     final contenido = respuesta.cuerpo;
     if (contenido == null) {
-      // 304: el servidor confirma que la copia del teléfono sigue siendo la vigente.
-      if (local != null) {
-        onProgress?.call(1);
-        return;
-      }
       throw const DataException('El servidor no envió el paquete de campo.');
     }
     // Valida la forma del GeoJSON antes de guardar; si no cuadra, no se guarda nada.

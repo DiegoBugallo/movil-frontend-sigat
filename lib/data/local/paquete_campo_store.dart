@@ -78,12 +78,25 @@ class PaqueteCampoStore {
     });
   }
 
-  Future<void> borrar(String predioId, {String? owner}) async {
+  /// Una comprobación tardía solo puede invalidar la copia que leyó.
+  Future<bool> borrarSiEs(String predioId, PaqueteLocal copia,
+      {String? owner}) async {
     final dueno = _dueno(owner);
-    await _db.update(_clave(dueno, predioId), (_) {
+    var borrada = false;
+    await _db.update(_clave(dueno, predioId), (texto) {
       RecordOwner.exigirMismoUsuario(dueno);
-      return null;
+      if (texto == null) return null;
+      final guardado = jsonDecode(texto);
+      if (guardado is Map &&
+          guardado['version'] == copia.version &&
+          guardado['hash'] == copia.hash &&
+          guardado['guardado_en'] == copia.guardadoEn.toIso8601String()) {
+        borrada = true;
+        return null;
+      }
+      return texto;
     });
+    return borrada;
   }
 
   String _dueno(String? owner) => owner == null

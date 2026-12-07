@@ -1,5 +1,5 @@
 /// Una geometría GeoJSON con sus propiedades (`FeatureGeoJson` del contrato).
-/// La geometría se conserva tal cual para MapLibre; este sprint no la dibuja.
+/// La geometría se conserva tal cual para MapLibre.
 class FeatureGeo {
   const FeatureGeo({
     required this.id,
@@ -12,6 +12,13 @@ class FeatureGeo {
 
   /// Objeto de geometría GeoJSON (`type` y `coordinates`), o null si no tiene.
   final Map<String, dynamic>? geometry;
+
+  Map<String, dynamic> toGeoJson() => {
+        'type': 'Feature',
+        if (id != null) 'id': id,
+        'properties': properties,
+        'geometry': geometry,
+      };
 
   factory FeatureGeo.fromJson(Map<String, dynamic> j) => FeatureGeo(
         id: j['id'],
@@ -28,6 +35,14 @@ class ColeccionGeo {
   const ColeccionGeo(this.features);
 
   final List<FeatureGeo> features;
+
+  Map<String, dynamic> toGeoJson() => {
+        'type': 'FeatureCollection',
+        'features': [
+          for (final feature in features)
+            if (feature.geometry != null) feature.toGeoJson(),
+        ],
+      };
 
   factory ColeccionGeo.fromJson(Map<String, dynamic> j) => ColeccionGeo([
         for (final f in (j['features'] as List? ?? const []))

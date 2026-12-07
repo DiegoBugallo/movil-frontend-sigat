@@ -176,14 +176,23 @@ class MapLegend extends StatelessWidget {
   }
 }
 
-/// Botones redondos de la derecha: +, −, capas, mi ubicación.
+/// Controles de zoom y visibilidad de capas.
 class MapControls extends StatelessWidget {
-  const MapControls(
-      {super.key, this.onZoomIn, this.onZoomOut, this.onLayers, this.onLocate});
+  const MapControls({
+    super.key,
+    this.onZoomIn,
+    this.onZoomOut,
+    this.onLayers,
+    this.onLocate,
+    this.onBackground,
+    this.webBackground = false,
+  });
   final VoidCallback? onZoomIn;
   final VoidCallback? onZoomOut;
   final VoidCallback? onLayers;
   final VoidCallback? onLocate;
+  final VoidCallback? onBackground;
+  final bool webBackground;
 
   Widget _btn(IconData icon, String tip, VoidCallback? onTap, {Color? color}) =>
       Padding(
@@ -204,8 +213,14 @@ class MapControls extends StatelessWidget {
           _btn(Icons.add, 'Acercar', onZoomIn),
           _btn(Icons.remove, 'Alejar', onZoomOut),
           _btn(Icons.layers_outlined, 'Capas', onLayers),
-          _btn(Icons.my_location, 'Mi ubicación', onLocate,
-              color: AppColors.info),
+          if (onBackground != null)
+            _btn(
+              webBackground ? Icons.public : Icons.map_outlined,
+              webBackground ? 'Usar fondo sin conexión' : 'Usar fondo web',
+              onBackground,
+            ),
+          if (onLocate != null)
+            _btn(Icons.my_location, 'Mi ubicación', onLocate),
         ],
       );
 }
@@ -258,7 +273,7 @@ class MapOfflineBanner extends StatelessWidget {
       );
 }
 
-/// S04d — "Mapa satelital no descargado".
+/// Descarga del paquete de campo para usar el mapa sin conexión.
 class MapDownloadCard extends StatelessWidget {
   const MapDownloadCard({
     super.key,
@@ -266,12 +281,16 @@ class MapDownloadCard extends StatelessWidget {
     required this.downloading,
     required this.progress,
     this.error,
+    required this.requiereActualizacion,
+    required this.online,
   });
 
   final VoidCallback onDownload;
   final bool downloading;
   final double progress;
   final String? error;
+  final bool requiereActualizacion;
+  final bool online;
 
   @override
   Widget build(BuildContext context) {
@@ -282,14 +301,29 @@ class MapDownloadCard extends StatelessWidget {
         children: [
           const SoftIconCircle(icon: Icons.download_outlined),
           const SizedBox(height: 12),
-          const Text('Mapa satelital no descargado',
-              textAlign: TextAlign.center, style: AppText.h3),
+          Text(
+            requiereActualizacion
+                ? 'Hay una actualización del mapa'
+                : 'Mapa del predio sin descargar',
+            textAlign: TextAlign.center,
+            style: AppText.h3,
+          ),
           const SizedBox(height: 6),
-          const Text(
-            'Los límites de lotes y trampas siguen disponibles. Descargue el mapa con conexión antes de la próxima visita.',
+          Text(
+            requiereActualizacion
+                ? 'La copia guardada dejó de estar vigente. Descarga el paquete vigente para volver a usar el mapa.'
+                : 'Descarga el predio, sus lotes, celdas y trampas para verlos sin conexión.',
             textAlign: TextAlign.center,
             style: AppText.caption,
           ),
+          if (!online) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Conéctate a Internet para continuar.',
+              textAlign: TextAlign.center,
+              style: AppText.caption,
+            ),
+          ],
           if (error != null) ...[
             const SizedBox(height: 12),
             AlertBanner(title: 'No se pudo descargar', message: error),
@@ -301,7 +335,11 @@ class MapDownloadCard extends StatelessWidget {
                 trailing: '${(progress * 100).round()} %',
                 value: progress),
           ] else
-            SecondaryButton(label: 'Descargar Mapa', onPressed: onDownload),
+            SecondaryButton(
+              label:
+                  requiereActualizacion ? 'Actualizar mapa' : 'Descargar Mapa',
+              onPressed: online ? onDownload : null,
+            ),
         ],
       ),
     );
@@ -353,6 +391,7 @@ class TrapMapSheet extends StatelessWidget {
     required this.lotName,
     required this.onViewTrap,
     this.onClose,
+    this.onRoute,
     this.actionLabel = 'Ver trampa',
     this.headline,
   });
@@ -360,6 +399,7 @@ class TrapMapSheet extends StatelessWidget {
   final String lotName;
   final VoidCallback onViewTrap;
   final VoidCallback? onClose;
+  final VoidCallback? onRoute;
   final String actionLabel;
 
   /// Texto pequeño arriba (ej. "Siguiente trampa del recorrido").
@@ -410,8 +450,16 @@ class TrapMapSheet extends StatelessWidget {
                   icon: Icons.check),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           PrimaryButton(label: actionLabel, onPressed: onViewTrap),
+          if (onRoute != null) ...[
+            const SizedBox(height: 12),
+            SecondaryButton(
+              label: 'Realizar recorrido',
+              icon: Icons.directions_walk,
+              onPressed: onRoute,
+            ),
+          ],
         ],
       ),
     );

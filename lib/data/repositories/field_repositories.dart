@@ -62,8 +62,13 @@ abstract class ReadingsRepository {
   });
 }
 
+enum EstadoMapaLocal { sinDescargar, disponible, desactualizado }
+
 abstract class MapRepository {
-  /// ¿El mosaico satelital del predio está descargado en el dispositivo?
+  /// Comprueba la versión local contra los metadatos vigentes cuando hay red.
+  Future<EstadoMapaLocal> estadoMapa(String predioId);
+
+  /// ¿El paquete de campo del predio está disponible en el dispositivo?
   Future<bool> isMapDownloaded(String predioId);
 
   /// Descarga el mapa (requiere conexión). `onProgress` de 0 a 1.

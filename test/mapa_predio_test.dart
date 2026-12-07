@@ -38,6 +38,15 @@ void main() {
     expect(mapa.lotes.features.single.geometry!['type'], 'Polygon');
     expect(mapa.trampas.features.single.properties['tram_codigo'], 'ICA-001');
     expect(mapa.celdas.features, isEmpty);
+    final lotes = mapa.lotes.toGeoJson();
+    expect(lotes['type'], 'FeatureCollection');
+    final lote = (lotes['features'] as List).single as Map;
+    expect(lote['type'], 'Feature');
+    expect(lote['id'], 'L-01');
+    expect(lote['geometry'], mapa.lotes.features.single.geometry);
+    expect(lote['properties'], mapa.lotes.features.single.properties);
+    expect(mapa.trampas.toGeoJson()['features'], hasLength(1));
+    expect(mapa.celdas.toGeoJson()['features'], isEmpty);
   });
 
   test('sin paquete descargado no hay GeoJSON', () async {
