@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vigilancia_durazno/app/routes.dart';
+import 'package:vigilancia_durazno/core/widgets/widgets.dart';
 import 'package:vigilancia_durazno/data/app_services.dart';
+import 'package:vigilancia_durazno/data/local/pending_store.dart';
 import 'package:vigilancia_durazno/data/models/planning.dart';
 import 'package:vigilancia_durazno/data/repositories/field_repositories.dart';
 import 'package:vigilancia_durazno/features/planning/planning_detail_screen.dart';
@@ -493,5 +495,81 @@ void main() {
     expect(find.text('Rechazar'), findsOneWidget);
     expect(find.text('Informar resultado'), findsNothing);
     expect(backend.peticiones, isNot(contains('GET /planificaciones/7')));
+  });
+
+  testWidgets(
+      'sin red, informar resultado encola localmente, actualiza la UI y sincroniza al reconectar',
+      (tester) async {
+    const syncId = '4869b290-ac63-4d8c-aaf6-b62ddcc99b97';
+    final detalleConSync = {
+      ..._planTecnico,
+      'resultados_lote': [
+        {'lote_id': 10, 'lote_codigo': 'A', 'plal_estado': 'ejecutada'},
+        {
+          'lote_id': 11,
+          'lote_codigo': 'B',
+          'plal_estado': 'no_ejecutada',
+          'plal_observacion': _justificacion,
+        },
+        {
+          'lote_id': 12,
+          'lote_codigo': 'C',
+          'plal_estado': 'pendiente',
+          'plal_sync_id': syncId,
+        },
+      ],
+    };
+    final backend = await _cargarBandeja(
+      _resumenTecnico,
+      'TECNICO',
+      detalle: detalleConSync,
+    );
+    await PlanningInboxController.instance.loadDetail('7');
+    AppServices.isOnline.value = false;
+    addTearDown(() => AppServices.isOnline.value = true);
+    backend.peticiones.clear();
+
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+      scaffoldMessengerKey: AppMessenger.key,
+      home: const PlanningDetailScreen(planningId: '7'),
+      onGenerateRoute: (settings) => MaterialPageRoute<void>(
+        builder: (_) => ReportLotResultScreen(
+            args: settings.arguments! as ReportLotResultArgs),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Informar resultado'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enviar resultado'));
+    await tester.pumpAndSettle();
+
+    // Ninguna petición HTTP mientras está sin red.
+    expect(backend.peticiones, isEmpty);
+    expect(find.text('Guardado localmente · se enviará al reconectar'),
+        findsOneWidget);
+    // La planificación en memoria se actualiza y pasa a completada.
+    final actualizada = PlanningInboxController.instance.byId('7')!;
+    expect(actualizada.resultOf('Lote C'), LotResult.ejecutada);
+    expect(actualizada.status, PlanningStatus.completada);
+    expect(find.text('Completada'), findsOneWidget);
+
+    // El registro está en la cola local y visible en sincronización.
+    final cola = await AppServices.pending.forOwner('3');
+    expect(cola, hasLength(1));
+    expect(cola.single.kind, PendingKind.resultadoLote);
+    expect(cola.single.payload['plal_sync_id'], syncId);
+    expect(cola.single.payload['lote_id'], 12);
+    expect(cola.single.payload['lot_name'], 'Lote C');
+    expect(await AppServices.sync.getPending(), hasLength(1));
+
+    // Al reconectar se envía en POST /sincronizacion/lotes y se limpia de la cola.
+    AppServices.isOnline.value = true;
+    await AppServices.sync.push();
+    expect(backend.operacionesRecibidas.single['entidad'], 'planificacion_lote');
+    expect(backend.operacionesRecibidas.single['registro_id'], syncId);
+    expect(await AppServices.sync.getPending(), isEmpty);
   });
 }

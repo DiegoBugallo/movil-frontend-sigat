@@ -62,7 +62,8 @@ abstract class PlanningRepository {
   Future<void> queueLotResult(
     String planningId, {
     required String loteId,
-    required String syncId,
+    String? syncId,
+    String? lotName,
     required bool executed,
     String? justification,
   });

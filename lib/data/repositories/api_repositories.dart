@@ -470,12 +470,17 @@ class ApiSyncRepository implements SyncRepository {
   static bool _esOperacion(PendingKind kind) =>
       kind == PendingKind.visitaCampo ||
       kind == PendingKind.lectura ||
-      kind == PendingKind.justificacion;
+      kind == PendingKind.justificacion ||
+      kind == PendingKind.resultadoLote;
+
+  static bool _resultadoConSyncId(PendingRecord p) =>
+      p.kind != PendingKind.resultadoLote ||
+      (p.payload['plal_sync_id'] as String?)?.isNotEmpty == true;
 
   @override
   Future<List<SyncItem>> getPending() async => [
         for (final p in await _pendientes.forOwner(_yo))
-          if (_esOperacion(p.kind))
+          if (_esOperacion(p.kind) && _resultadoConSyncId(p))
             SyncItem(
               id: p.id,
               ownerId: p.ownerId,
@@ -537,7 +542,8 @@ class ApiSyncRepository implements SyncRepository {
     enviables.removeWhere((p) => !vigentes.contains(p.id));
 
     final resultados = todos
-        .where((p) => p.kind == PendingKind.resultadoLote)
+        .where((p) =>
+            p.kind == PendingKind.resultadoLote && _resultadoConSyncId(p))
         .toList()
       ..sort((a, b) => a.observedAt.compareTo(b.observedAt));
 
@@ -1254,7 +1260,8 @@ class ApiPlanningRepository implements PlanningRepository {
   Future<void> queueLotResult(
     String planningId, {
     required String loteId,
-    required String syncId,
+    String? syncId,
+    String? lotName,
     required bool executed,
     String? justification,
   }) async {
@@ -1263,18 +1270,28 @@ class ApiPlanningRepository implements PlanningRepository {
       throw const DataException('Escribe por qué no se ejecutó.');
     }
     final dueno = RecordOwner.requerido();
+    final effectiveSyncId = (syncId != null && syncId.isNotEmpty)
+        ? syncId
+        : CanonicalJson.generarUuidV4();
+    final ahora = DateTime.now();
+    final loteIdNumerico = int.tryParse(loteId);
+    final nombreVisible = (lotName ?? '').trim();
     await _pendientes.put(PendingRecord(
-      id: 'plal-$syncId',
+      id: 'plal-$effectiveSyncId',
       ownerId: dueno,
       kind: PendingKind.resultadoLote,
-      label: 'Actividad · ${executed ? 'ejecutada' : 'no ejecutada'}',
-      observedAt: DateTime.now(),
+      label:
+          '${nombreVisible.isNotEmpty ? nombreVisible : 'Actividad'} · ${executed ? 'ejecutada' : 'no ejecutada'}',
+      observedAt: ahora,
+      lotId: loteId.isEmpty ? null : loteId,
       payload: {
         'plan_id': planningId,
-        'lote_id': loteId,
-        'plal_sync_id': syncId,
+        'plal_sync_id': effectiveSyncId,
+        'lote_id': loteIdNumerico ?? loteId,
+        'lot_name': nombreVisible,
         'plal_estado': executed ? 'ejecutada' : 'no_ejecutada',
         'plal_observacion': (motivo == null || motivo.isEmpty) ? null : motivo,
+        't_observacion': ahora.toUtc().toIso8601String(),
       },
     ));
   }

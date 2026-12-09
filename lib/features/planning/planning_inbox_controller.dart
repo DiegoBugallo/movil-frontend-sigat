@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../core/utils/app_log.dart';
+import '../../core/utils/canonical_json.dart';
 import '../../data/app_services.dart';
 import '../../data/models/planning.dart';
 import '../../data/repositories/field_repositories.dart';
@@ -22,9 +23,12 @@ class PlanningInboxController extends ChangeNotifier {
   int _sessionGeneration = 0;
   bool loading = false;
   bool responding = false;
+  bool lastResultQueuedOffline = false;
   String? error;
 
   String? get _userId => AppServices.session.value?.userId;
+
+  bool hasDetail(String id) => _details.containsKey(id);
 
   int get pendingCount =>
       items.where((p) => p.status == PlanningStatus.pendiente).length;
@@ -94,46 +98,137 @@ class PlanningInboxController extends ChangeNotifier {
     required bool executed,
     String? justification,
     String? lotId,
-  }) =>
-      _respond(
-        () => AppServices.plannings.reportLotResult(
-          planningId,
-          lotName,
-          executed: executed,
-          justification: justification,
-          lotId: lotId,
-        ),
+  }) {
+    lastResultQueuedOffline = false;
+    if (!AppServices.isOnline.value) {
+      final plan = byId(planningId);
+      final lote = plan?.assignedLots
+          .where((l) => lotId != null
+              ? l.id == lotId
+              : (l.label == lotName || l.name == lotName))
+          .firstOrNull;
+      final effectiveLoteId = lote?.id ?? lotId ?? '';
+      final effectiveSyncId = (lote?.syncId != null && lote!.syncId!.isNotEmpty)
+          ? lote.syncId!
+          : CanonicalJson.generarUuidV4();
+      return queueLotResult(
+        planningId,
+        loteId: effectiveLoteId,
+        syncId: effectiveSyncId,
+        lotName: lote?.name ?? lotName,
+        executed: executed,
+        justification: justification,
       );
+    }
+    return _respond(
+      () => AppServices.plannings.reportLotResult(
+        planningId,
+        lotName,
+        executed: executed,
+        justification: justification,
+        lotId: lotId,
+      ),
+    );
+  }
 
-  /// Guarda el resultado sin conexión y avisa si el lote queda pendiente de envío.
+  /// Guarda el resultado sin conexión, actualiza la planificación en memoria y
+  /// encola la operación `planificacion_lote` para enviarla al reconectar.
   Future<bool> queueLotResult(
     String planningId, {
     required String loteId,
-    required String syncId,
+    String? syncId,
+    String? lotName,
     required bool executed,
     String? justification,
   }) async {
     if (responding) return false;
     responding = true;
+    lastResultQueuedOffline = false;
     error = null;
     notifyListeners();
     try {
+      final effectiveSyncId = (syncId != null && syncId.isNotEmpty)
+          ? syncId
+          : CanonicalJson.generarUuidV4();
       await AppServices.plannings.queueLotResult(
         planningId,
         loteId: loteId,
-        syncId: syncId,
+        syncId: effectiveSyncId,
+        lotName: lotName,
         executed: executed,
         justification: justification,
       );
+      _applyLocalLotResult(
+        planningId,
+        lotName: lotName ?? '',
+        lotId: loteId.isEmpty ? null : loteId,
+        syncId: effectiveSyncId,
+        executed: executed,
+        justification: justification,
+      );
+      lastResultQueuedOffline = true;
       return true;
     } catch (e) {
-      error = 'No se pudo guardar el resultado. Intenta de nuevo.';
+      error = e is DataException
+          ? e.message
+          : 'No se pudo guardar el resultado. Intenta de nuevo.';
       AppLog.error('PlanningInbox.queue', e);
       return false;
     } finally {
       responding = false;
       notifyListeners();
     }
+  }
+
+  void _applyLocalLotResult(
+    String planningId, {
+    required String lotName,
+    String? lotId,
+    String? syncId,
+    required bool executed,
+    String? justification,
+  }) {
+    final current = byId(planningId);
+    if (current == null) return;
+    final nameCounts = <String, int>{};
+    for (final name in current.lotNames) {
+      nameCounts[name] = (nameCounts[name] ?? 0) + 1;
+    }
+    final matched = current.assignedLots
+        .where((l) =>
+            (lotId != null && l.id == lotId) ||
+            (lotName.isNotEmpty && (l.label == lotName || l.name == lotName)))
+        .firstOrNull;
+    final key = matched != null
+        ? ((nameCounts[matched.name] ?? 0) > 1 && matched.id != null
+            ? matched.id!
+            : matched.name)
+        : (lotName.isNotEmpty ? lotName : (lotId ?? ''));
+    if (key.isEmpty) return;
+
+    final nextResults = Map<String, LotResult>.from(current.lotResults)
+      ..[key] = executed ? LotResult.ejecutada : LotResult.noEjecutada;
+    final nextJustifications =
+        Map<String, String>.from(current.lotJustifications);
+    final motivo = justification?.trim();
+    if (motivo != null && motivo.isNotEmpty) {
+      nextJustifications[key] = motivo;
+    } else {
+      nextJustifications.remove(key);
+    }
+    final nextSyncIds = Map<String, String>.from(current.lotSyncIds);
+    if (syncId != null && syncId.isNotEmpty) {
+      nextSyncIds[key] = syncId;
+    }
+    var updated = current.copyWith(
+      lotResults: nextResults,
+      lotJustifications: nextJustifications,
+      lotSyncIds: nextSyncIds,
+    );
+    if (updated.allLotsResolved) {
+      updated = updated.copyWith(status: PlanningStatus.completada);
+    }
+    _storeUpdated(updated);
   }
 
   void _storeUpdated(Planning updated, {bool fromDetail = false}) {
@@ -179,6 +274,7 @@ class PlanningInboxController extends ChangeNotifier {
     _details.clear();
     loading = false;
     responding = false;
+    lastResultQueuedOffline = false;
     error = null;
     notifyListeners();
   }

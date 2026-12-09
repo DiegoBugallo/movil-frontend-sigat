@@ -40,7 +40,15 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
   }
 
   void _requestDetail() {
-    _detailRequest = _esTecnico ? _ctrl.loadDetail(widget.planningId) : null;
+    if (!_esTecnico) {
+      _detailRequest = null;
+      return;
+    }
+    if (!AppServices.isOnline.value && _ctrl.hasDetail(widget.planningId)) {
+      _detailRequest = null;
+      return;
+    }
+    _detailRequest = _ctrl.loadDetail(widget.planningId);
   }
 
   Widget _detailBody({required WidgetBuilder builder}) {

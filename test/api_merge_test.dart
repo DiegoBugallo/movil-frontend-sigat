@@ -321,16 +321,52 @@ void main() {
       'plan-1',
       loteId: '12',
       syncId: syncLote,
+      lotName: 'Lote Norte',
       executed: true,
     );
+    final cola = await AppServices.pending.forOwner('5');
+    final guardado = cola.singleWhere((r) => r.kind == PendingKind.resultadoLote);
+    expect(guardado.payload['plan_id'], 'plan-1');
+    expect(guardado.payload['plal_sync_id'], syncLote);
+    expect(guardado.payload['lote_id'], 12);
+    expect(guardado.payload['lot_name'], 'Lote Norte');
+    expect(guardado.payload['plal_estado'], 'ejecutada');
+    expect(guardado.payload['plal_observacion'], isNull);
+    expect(DateTime.tryParse(guardado.payload['t_observacion'] as String),
+        isNotNull);
+    final pendientesAntes = await AppServices.sync.getPending();
+    expect(
+      pendientesAntes.where((p) => p.label.contains('Lote Norte')),
+      hasLength(1),
+    );
+
     await AppServices.sync.push();
 
     final op = backend.operacionesRecibidas.last;
     expect(op['entidad'], 'planificacion_lote');
+    expect(op['accion'], 'crear');
     expect(op['registro_id'], syncLote);
     expect(op['linaje'], isNull);
+    expect(op['hash_contenido'], matches(RegExp(r'^[0-9a-f]{64}$')));
     expect(op['datos'], {'plal_estado': 'ejecutada', 'plal_observacion': null});
     expect(await AppServices.sync.getPending(), isEmpty);
+  });
+
+  test('sin syncId del servidor, queueLotResult genera un UUIDv4 local válido',
+      () async {
+    await AppServices.plannings.queueLotResult(
+      'plan-9',
+      loteId: '15',
+      lotName: 'Lote Sur',
+      executed: true,
+    );
+    final cola = await AppServices.pending.forOwner('5');
+    final guardado = cola.singleWhere((r) => r.kind == PendingKind.resultadoLote);
+    expect(
+      guardado.payload['plal_sync_id'],
+      matches(RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')),
+    );
   });
 
   test('el resultado sin conexión conserva la justificación al reenviarse',
