@@ -1,7 +1,11 @@
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:vigilancia_durazno/data/models/mapa_predio.dart';
 import 'package:vigilancia_durazno/data/models/trap.dart';
+import 'package:vigilancia_durazno/features/map/offline_predio_map.dart';
 import 'package:vigilancia_durazno/features/map/recorrido_mapa.dart';
 import 'package:vigilancia_durazno/shared/widgets/map_overlays.dart';
 
@@ -87,5 +91,118 @@ void main() {
         greaterThanOrEqualTo(12));
     await tester.tap(route);
     expect(started, isTrue);
+  });
+
+  test('enriquece las trampas del mapa con el estado de la visita activa', () {
+    const base = ColeccionGeo([
+      FeatureGeo(
+        id: '1',
+        properties: {'tram_id': '1', 'tram_codigo': 'ICA-001', 'lote_id': '10'},
+        geometry: {
+          'type': 'Point',
+          'coordinates': [-72.64, 7.36],
+        },
+      ),
+      FeatureGeo(
+        id: '2',
+        properties: {'tram_id': '2', 'tram_codigo': 'ICA-002', 'lote_id': '10'},
+        geometry: {
+          'type': 'Point',
+          'coordinates': [-72.641, 7.361],
+        },
+      ),
+      FeatureGeo(
+        id: '99',
+        properties: {
+          'tram_id': '99',
+          'tram_codigo': 'ICA-099',
+          'lote_id': '20'
+        },
+        geometry: {
+          'type': 'Point',
+          'coordinates': [-72.65, 7.37],
+        },
+      ),
+    ]);
+    const active = [
+      Trap(
+        id: '1',
+        icaCode: 'ICA-001',
+        label: 'ICA-001',
+        lotId: '10',
+        type: 'Jackson',
+        lat: 7.36,
+        lng: -72.64,
+      ),
+      Trap(
+        id: '2',
+        icaCode: 'ICA-002',
+        label: 'ICA-002',
+        lotId: '10',
+        type: 'McPhail',
+        lat: 7.361,
+        lng: -72.641,
+      ),
+      Trap(
+        id: '3',
+        icaCode: 'ICA-003',
+        label: 'ICA-003',
+        lotId: '10',
+        type: 'Jackson',
+        lat: 7.362,
+        lng: -72.642,
+      ),
+    ];
+
+    final enriched = enriquecerTrampasGeoJson(base, active, const {
+      '1': TrapVisitState.registrada,
+      '2': TrapVisitState.justificada,
+      '3': TrapVisitState.pendiente,
+    });
+
+    expect(enriched.features, hasLength(4));
+    expect(enriched.features[0].properties['visit_state'], 'registrada');
+    expect(enriched.features[1].properties['visit_state'], 'justificada');
+    expect(enriched.features[2].properties.containsKey('visit_state'), isFalse);
+    expect(enriched.features[3].properties['tram_id'], '3');
+    expect(enriched.features[3].properties['visit_state'], 'pendiente');
+    expect(enriched.features[3].geometry?['coordinates'], [-72.642, 7.362]);
+  });
+
+  testWidgets('muestra fallback defensivo sin lanzar excepción fuera de móvil/web',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      const mapa = MapaPredio(
+        predio: FeatureGeo(id: '1', properties: {}, geometry: null),
+        lotes: ColeccionGeo([]),
+        celdas: ColeccionGeo([]),
+        trampas: ColeccionGeo([
+          FeatureGeo(
+            id: '1',
+            properties: {'tram_id': '1'},
+            geometry: {
+              'type': 'Point',
+              'coordinates': [-72.64, 7.36],
+            },
+          ),
+        ]),
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: OfflinePredioMap(
+            mapa: mapa,
+            selection: null,
+            onFeatureTap: (_, __, ___, ____) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mapa no disponible'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

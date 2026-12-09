@@ -9,8 +9,10 @@ import 'package:http/http.dart' as http;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../app/shell_nav.dart';
+import '../../core/widgets/widgets.dart';
 import '../../data/app_services.dart';
 import '../../data/models/mapa_predio.dart';
+import '../../data/models/trap.dart';
 import '../../shared/widgets/map_overlays.dart';
 import 'recorrido_mapa.dart';
 
@@ -20,6 +22,8 @@ class OfflinePredioMap extends StatefulWidget {
     required this.mapa,
     required this.onFeatureTap,
     required this.selection,
+    this.activeTraps = const [],
+    this.trapStates = const {},
     this.routeTarget,
     this.onRouteStatus,
   });
@@ -32,6 +36,8 @@ class OfflinePredioMap extends StatefulWidget {
     LatLng coordinates,
   ) onFeatureTap;
   final ({String layer, String? id})? selection;
+  final List<Trap> activeTraps;
+  final Map<String, TrapVisitState> trapStates;
   final LatLng? routeTarget;
   final void Function(int? meters, String? status)? onRouteStatus;
 
@@ -86,7 +92,16 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
 
   bool get _supportsLocation =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _supportsMapLibre =>
+      kIsWeb ||
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
   bool get _mapTabVisible => ShellNav.tab.value == AppTab.mapa;
+  ColeccionGeo get _trampas => enriquecerTrampasGeoJson(
+        widget.mapa.trampas,
+        widget.activeTraps,
+        widget.trapStates,
+      );
 
   @override
   void initState() {
@@ -99,7 +114,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
       'predio': ColeccionGeo([mapa.predio]),
       'lotes': mapa.lotes,
       'celdas': mapa.celdas,
-      'trampas': mapa.trampas,
+      'trampas': _trampas,
     };
     _bounds = _findBounds(collections.values);
     _style = _loadStyle(collections);
@@ -206,7 +221,9 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
         _selectionSource,
         _guidanceSource,
       ]) {
-        webSources[layer] = localSources[layer];
+        webSources[layer] = layer == 'trampas'
+            ? {'type': 'geojson', 'data': _trampas.toGeoJson()}
+            : localSources[layer];
       }
       (web['layers'] as List).addAll(
         (local['layers'] as List).where(
@@ -575,7 +592,17 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
         'line-dasharray': [2, 2],
       }),
       _layer('trampas', 'circle', {
-        'circle-color': '#A83D18',
+        'circle-color': [
+          'match',
+          ['get', 'visit_state'],
+          'registrada',
+          '#0B8A4E',
+          'pendiente',
+          '#E0A100',
+          'justificada',
+          '#2F6FD3',
+          '#A83D18',
+        ],
         'circle-radius': 7,
         'circle-stroke-color': '#FFFFFF',
         'circle-stroke-width': 2,
@@ -727,6 +754,11 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
   @override
   void didUpdateWidget(covariant OfflinePredioMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_ready &&
+        (!listEquals(oldWidget.activeTraps, widget.activeTraps) ||
+            !mapEquals(oldWidget.trapStates, widget.trapStates))) {
+      _syncTraps();
+    }
     if (_ready && oldWidget.selection != widget.selection) {
       _syncSelection(
         centerTrap: oldWidget.routeTarget == widget.routeTarget &&
@@ -742,6 +774,18 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     }
   }
 
+  Future<void> _syncTraps() async {
+    final controller = _controller;
+    if (controller == null || !_ready) return;
+    try {
+      await controller.setGeoJsonSource('trampas', _trampas.toGeoJson());
+    } on PlatformException {
+      // El estilo puede estar recargando (p. ej. cambio de fondo web/local).
+    } on MissingPluginException {
+      // Plataforma sin soporte nativo de MapLibre.
+    }
+  }
+
   FeatureGeo? _selectedFeature() {
     final selection = widget.selection;
     if (selection == null || _hiddenLayers.contains(selection.layer)) {
@@ -750,7 +794,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     if (selection.layer == 'predio') return widget.mapa.predio;
     if (selection.id == null) return null;
     final isTrap = selection.layer == 'trampas';
-    final items = isTrap ? widget.mapa.trampas : widget.mapa.lotes;
+    final items = isTrap ? _trampas : widget.mapa.lotes;
     final key = isTrap ? 'tram_id' : 'lote_id';
     return items.features
         .where((item) =>
@@ -836,7 +880,10 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     _initialCameraSet = true;
     _webStyleTimeout?.cancel();
     setState(() => _ready = true);
-    await _syncSelection(centerTrap: firstStyle && widget.routeTarget == null);
+    await _syncTraps();
+    if (mounted) {
+      await _syncSelection(centerTrap: firstStyle && widget.routeTarget == null);
+    }
     if (mounted) await _updateGuidance();
     if (mounted && (firstStyle || _loadWebWhenReady)) _maybeLoadWebBackground();
   }
@@ -931,8 +978,49 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     );
   }
 
+  Widget _fallbackView(String message) {
+    return ColoredBox(
+      color: const Color(0xFFF8F4F0),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: MapFloatingCard(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SoftIconCircle(icon: Icons.map_outlined),
+                const SizedBox(height: 10),
+                const Text('Mapa no disponible', style: AppText.h3),
+                const SizedBox(height: 4),
+                Text(message,
+                    textAlign: TextAlign.center, style: AppText.secondary),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _animateCameraSafe(CameraUpdate update) async {
+    try {
+      await _controller?.animateCamera(update);
+    } on PlatformException {
+      // Ignora si el controlador no está listo o la vista nativa falló.
+    } on MissingPluginException {
+      // Plataforma sin soporte nativo de MapLibre.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!_supportsMapLibre) {
+      return _fallbackView(
+        'Este dispositivo no cuenta con visor cartográfico WebGL/MapLibre. '
+        'Puedes continuar la inspección desde la lista de trampas o escaneando el código.',
+      );
+    }
     return FutureBuilder<({String style, bool hasBase})>(
       future: _style,
       builder: (context, snapshot) {
@@ -951,20 +1039,29 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
           (bounds.southwest.latitude + bounds.northeast.latitude) / 2,
           (bounds.southwest.longitude + bounds.northeast.longitude) / 2,
         );
+        late final Widget mapView;
+        try {
+          mapView = MapLibreMap(
+            styleString: _webStyle ?? snapshot.data!.style,
+            initialCameraPosition: CameraPosition(target: center, zoom: 15),
+            compassEnabled: false,
+            rotateGesturesEnabled: false,
+            tiltGesturesEnabled: false,
+            onMapCreated: (controller) => _controller = controller,
+            onStyleLoadedCallback: _onStyleLoaded,
+            onMapClick: _onMapTap,
+            featureTapsTriggersMapClick: true,
+          );
+        } catch (_) {
+          return _fallbackView(
+            'No se pudo iniciar el visor cartográfico (WebGL no disponible). '
+            'Puedes continuar la inspección escaneando o ingresando el código ICA.',
+          );
+        }
         return Stack(
           fit: StackFit.expand,
           children: [
-            MapLibreMap(
-              styleString: _webStyle ?? snapshot.data!.style,
-              initialCameraPosition: CameraPosition(target: center, zoom: 15),
-              compassEnabled: false,
-              rotateGesturesEnabled: false,
-              tiltGesturesEnabled: false,
-              onMapCreated: (controller) => _controller = controller,
-              onStyleLoadedCallback: _onStyleLoaded,
-              onMapClick: _onMapTap,
-              featureTapsTriggersMapClick: true,
-            ),
+            mapView,
             if (snapshot.data!.hasBase && _webStyle == null)
               Positioned(
                 left: 12,
@@ -989,10 +1086,8 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
                 child: Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: MapControls(
-                    onZoomIn: () =>
-                        _controller?.animateCamera(CameraUpdate.zoomIn()),
-                    onZoomOut: () =>
-                        _controller?.animateCamera(CameraUpdate.zoomOut()),
+                    onZoomIn: () => _animateCameraSafe(CameraUpdate.zoomIn()),
+                    onZoomOut: () => _animateCameraSafe(CameraUpdate.zoomOut()),
                     onLayers: _showLayers,
                     onBackground: _toggleBackground,
                     webBackground:

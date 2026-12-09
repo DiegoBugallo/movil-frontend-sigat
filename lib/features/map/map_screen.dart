@@ -454,6 +454,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             child: OfflinePredioMap(
               key: ObjectKey(mapa),
               mapa: mapa,
+              activeTraps: _visit.activeTraps,
+              trapStates: {
+                for (final trap in _visit.activeTraps)
+                  trap.id: _visit.stateOf(trap),
+              },
               onFeatureTap: _selectFeature,
               routeTarget: recorrido?.point,
               onRouteStatus: _actualizarRecorrido,
@@ -491,6 +496,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           padding: EdgeInsets.only(top: 8),
                           child: MapOfflineBanner()),
                 ),
+                if (lot != null && _mapa != null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: MapLegend(
+                        items: [
+                          LegendItem('Registrada', AppColors.primary),
+                          LegendItem('Pendiente', AppColors.warningStrong),
+                          LegendItem('Justificada', AppColors.info),
+                        ],
+                      ),
+                    ),
+                  ),
                 Expanded(child: _middle(lot != null)),
                 if (lot != null && _mapa != null) ...[
                   if (mostrarTrampa) ...[
