@@ -16,6 +16,10 @@ import '../../data/models/trap.dart';
 import '../../shared/widgets/map_overlays.dart';
 import 'recorrido_mapa.dart';
 
+/// Color institucional en el formato `#RRGGBB` que entiende MapLibre.
+String _hexMapColor(Color color) =>
+    '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
+
 class OfflinePredioMap extends StatefulWidget {
   const OfflinePredioMap({
     super.key,
@@ -65,6 +69,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
 
   late final Future<({String style, bool hasBase})> _style;
   late final LatLngBounds? _bounds;
+  late ColeccionGeo _trampas;
   MapLibreMapController? _controller;
   final _hiddenLayers = <String>{};
   bool _ready = false;
@@ -97,7 +102,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
   bool get _mapTabVisible => ShellNav.tab.value == AppTab.mapa;
-  ColeccionGeo get _trampas => enriquecerTrampasGeoJson(
+  ColeccionGeo _calcularTrampas() => enriquecerTrampasGeoJson(
         widget.mapa.trampas,
         widget.activeTraps,
         widget.trapStates,
@@ -109,6 +114,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     WidgetsBinding.instance.addObserver(this);
     ShellNav.tab.addListener(_onTabChanged);
     AppServices.isOnline.addListener(_onNetworkChanged);
+    _trampas = _calcularTrampas();
     final mapa = widget.mapa;
     final collections = {
       'predio': ColeccionGeo([mapa.predio]),
@@ -434,7 +440,9 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
       );
     } on PlatformException catch (error) {
       if (!mounted || !_ready || error.code == 'STYLE_NOT_READY') return;
-      rethrow;
+      return;
+    } on MissingPluginException {
+      return;
     }
     if (!mounted ||
         !_ready ||
@@ -447,9 +455,9 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     }
     _centerOnFix = false;
     if (target == null || distanciaRectaMetros(fix, target) < 10) {
-      await controller.animateCamera(CameraUpdate.newLatLng(fix));
+      await _animateCameraSafe(CameraUpdate.newLatLng(fix));
     } else {
-      await controller.animateCamera(
+      await _animateCameraSafe(
         CameraUpdate.newLatLngBounds(
           LatLngBounds(
             southwest: LatLng(
@@ -596,12 +604,12 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
           'match',
           ['get', 'visit_state'],
           'registrada',
-          '#0B8A4E',
+          _hexMapColor(AppColors.primary),
           'pendiente',
-          '#E0A100',
+          _hexMapColor(AppColors.warningStrong),
           'justificada',
-          '#2F6FD3',
-          '#A83D18',
+          _hexMapColor(AppColors.info),
+          _hexMapColor(AppColors.error),
         ],
         'circle-radius': 7,
         'circle-stroke-color': '#FFFFFF',
@@ -757,6 +765,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     if (_ready &&
         (!listEquals(oldWidget.activeTraps, widget.activeTraps) ||
             !mapEquals(oldWidget.trapStates, widget.trapStates))) {
+      _trampas = _calcularTrampas();
       _syncTraps();
     }
     if (_ready && oldWidget.selection != widget.selection) {
@@ -847,7 +856,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
         coordinates.length >= 2 &&
         coordinates[0] is num &&
         coordinates[1] is num) {
-      await controller.animateCamera(CameraUpdate.newLatLng(LatLng(
+      await _animateCameraSafe(CameraUpdate.newLatLng(LatLng(
         (coordinates[1] as num).toDouble(),
         (coordinates[0] as num).toDouble(),
       )));
@@ -861,7 +870,7 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     final bounds = _bounds;
     final firstStyle = !_initialCameraSet;
     if (firstStyle && bounds != null && bounds.southwest != bounds.northeast) {
-      await controller.moveCamera(
+      await _moveCameraSafe(
         CameraUpdate.newLatLngBounds(
           bounds,
           left: 24,
@@ -882,7 +891,8 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
     setState(() => _ready = true);
     await _syncTraps();
     if (mounted) {
-      await _syncSelection(centerTrap: firstStyle && widget.routeTarget == null);
+      await _syncSelection(
+          centerTrap: firstStyle && widget.routeTarget == null);
     }
     if (mounted) await _updateGuidance();
     if (mounted && (firstStyle || _loadWebWhenReady)) _maybeLoadWebBackground();
@@ -1008,6 +1018,16 @@ class _OfflinePredioMapState extends State<OfflinePredioMap>
       await _controller?.animateCamera(update);
     } on PlatformException {
       // Ignora si el controlador no está listo o la vista nativa falló.
+    } on MissingPluginException {
+      // Plataforma sin soporte nativo de MapLibre.
+    }
+  }
+
+  Future<void> _moveCameraSafe(CameraUpdate update) async {
+    try {
+      await _controller?.moveCamera(update);
+    } on PlatformException {
+      // El estilo puede estar recargando cuando llega la cámara inicial.
     } on MissingPluginException {
       // Plataforma sin soporte nativo de MapLibre.
     }

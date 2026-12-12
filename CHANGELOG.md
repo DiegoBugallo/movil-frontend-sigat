@@ -10,8 +10,15 @@ nivel sprint y los pendientes, no los comentarios de una línea.
 
 - `PlanningLot` conserva el `plal_sync_id` del servidor; antes se descartaba al leer el detalle.
 - El botón «Informar resultado» sin conexión guarda la operación en la cola en vez de fallar, avisa que se enviará después y deja el lote pendiente en el servidor.
+- El teléfono nunca inventa el identificador de sincronización: si el detalle no trae el `plal_sync_id` del servidor, el resultado no se encola y se pide abrir el detalle con conexión.
+- Los resultados locales no completan la actividad de forma optimista: se muestran como «pendiente de enviar» y la planificación solo pasa a completada cuando el servidor lo confirma.
+- El resultado guardado en el teléfono se puede corregir antes de sincronizar; la corrección reemplaza la operación pendiente del mismo lote y, si se envía con conexión, la descarta para que no se reenvíe.
+- El detalle de la planificación se guarda en caché, así que informar sin red sigue funcionando después de cerrar y abrir la app.
+- Al recargar el detalle con conexión, los resultados locales aún no confirmados se superponen a la respuesta del servidor en vez de desaparecer.
+- Los resultados locales antiguos sin `plal_sync_id` se descartan al leer o sincronizar la cola: no se pueden enviar y no bloquean al resto.
 - La sincronización envía la entidad `planificacion_lote` con `plal_estado` y `plal_observacion`, sin linaje, y usa el `plal_sync_id` como registro lógico. El backend ya la aplica con las mismas reglas del envío en línea.
-- Pruebas: envío de la operación, conservación de la justificación y rechazo local de «no ejecutada» sin motivo.
+- Se retiró el marcado automático de lotes ejecutados al terminar la visita: creaba resultados sin identidad de planificación que no se podían sincronizar.
+- Pruebas: envío de la operación, conservación de la justificación, rechazo local de «no ejecutada» sin motivo, falta de `plal_sync_id`, descarte de registros antiguos y detalle en caché.
 
 ## Sprint 4 · Contrato
 

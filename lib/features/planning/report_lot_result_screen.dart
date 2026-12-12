@@ -32,6 +32,38 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
   final _ctrl = PlanningInboxController.instance;
 
   LotResult _result = LotResult.ejecutada;
+  late LotResult _initialResult;
+  late String _initialObs;
+
+  @override
+  void initState() {
+    super.initState();
+    final lot = _loteActual(_ctrl.byId(widget.args.planningId));
+    if (lot != null && lot.result != LotResult.pendiente) {
+      _result = lot.result;
+      final obs = lot.justification;
+      if (obs != null && obs.isNotEmpty) _obsCtrl.text = obs;
+    }
+    _initialResult = _result;
+    _initialObs = _obsCtrl.text;
+  }
+
+  PlanningLot? _loteActual(Planning? plan) {
+    if (plan == null) return null;
+    final lotId = widget.args.lotId;
+    if (lotId != null && lotId.isNotEmpty) {
+      for (final lote in plan.assignedLots) {
+        if (lote.id == lotId) return lote;
+      }
+    }
+    for (final lote in plan.assignedLots) {
+      if (lote.label == widget.args.lotName ||
+          lote.name == widget.args.lotName) {
+        return lote;
+      }
+    }
+    return null;
+  }
 
   @override
   void dispose() {
@@ -78,7 +110,8 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
       } else {
         AppMessenger.success(
           'Resultado enviado',
-          message: 'Se registró "${_result.label}" para ${widget.args.lotName}.',
+          message:
+              'Se registró "${_result.label}" para ${widget.args.lotName}.',
         );
       }
       Navigator.of(context).pop();
@@ -91,12 +124,15 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
   @override
   Widget build(BuildContext context) {
     final p = _ctrl.byId(widget.args.planningId);
+    final lote = _loteActual(p);
+    final pendiente =
+        _ctrl.hasPendingResult(widget.args.planningId, lote?.syncId);
 
     return ListenableBuilder(
       listenable: Listenable.merge([_obsCtrl]),
       builder: (context, _) => DiscardChangesGuard(
-        hasChanges:
-            _obsCtrl.text.trim().isNotEmpty || _result != LotResult.ejecutada,
+        hasChanges: _obsCtrl.text.trim() != _initialObs.trim() ||
+            _result != _initialResult,
         message:
             'Los datos ingresados se perderán y el lote seguirá pendiente.',
         child: Scaffold(
@@ -114,9 +150,20 @@ class _ReportLotResultScreenState extends State<ReportLotResultScreen> {
                         ? 'Un lote se resuelve una sola vez'
                         : 'Justificación obligatoria',
                     message: _isExecuted
-                        ? 'Cuando todos los lotes tengan resultado, la actividad pasará a completada.'
+                        ? (pendiente
+                            ? 'Se reemplazará el resultado guardado en este teléfono. El servidor confirma el cambio al sincronizar.'
+                            : 'Cuando todos los lotes tengan resultado, la actividad pasará a completada.')
                         : 'Explica por qué no se ejecutó para que el agrónomo pueda reprogramar.',
                   ),
+                  if (pendiente) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    const AlertBanner(
+                      type: AlertType.warning,
+                      title: 'Guardado en este teléfono',
+                      message:
+                          'Este resultado aún no lo confirma el servidor. Puedes corregirlo antes de sincronizar.',
+                    ),
+                  ],
                   if (p != null) ...[
                     const SizedBox(height: AppSpacing.lg),
                     const SectionTitle('Resumen de asignación'),

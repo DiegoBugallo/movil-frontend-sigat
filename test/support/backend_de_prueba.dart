@@ -54,6 +54,10 @@ class BackendDePrueba {
 
   final registrosAplicados = <String>[];
 
+  /// `plal_sync_id` que el servidor conoce para lotes de planificación. La
+  /// sincronización de `planificacion_lote` se rechaza si no está registrado.
+  final syncIdsPlanificacionLote = <String>{};
+
   final _visitasAceptadas = <String>{};
 
   final _porCliente = <String, String>{};
@@ -278,6 +282,18 @@ class BackendDePrueba {
           resultados.add(_resultado(op, null, 'rechazada',
               codigo: 'REFERENCIA_PENDIENTE',
               motivo: 'La lectura no tiene una visita aceptada.'));
+          continue;
+        }
+      }
+
+      if (entidad == 'planificacion_lote') {
+        // Como el servidor real: el lote se resuelve por `plal_sync_id`, que
+        // debe ser el mismo `registro_id` de la operación.
+        if (registroId.isEmpty ||
+            !syncIdsPlanificacionLote.contains(registroId)) {
+          resultados.add(_resultado(op, null, 'rechazada',
+              codigo: 'LOTE_NO_ENCONTRADO',
+              motivo: 'No hay un lote de planificación con ese plal_sync_id.'));
           continue;
         }
       }

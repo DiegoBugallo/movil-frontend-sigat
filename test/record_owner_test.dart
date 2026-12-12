@@ -130,23 +130,6 @@ void main() {
       expect((await AppServices.sync.getPending()).single.id, 'l-a');
     });
 
-    test('markLotExecutedForUser solo acepta al usuario de la sesión',
-        () async {
-      await entrar('tec.a', claveA);
-      await expectLater(
-        () => AppServices.plannings.markLotExecutedForUser('12', 'Lote A'),
-        throwsA(isA<SinSesionException>()),
-      );
-      await expectLater(
-        () => AppServices.plannings.markLotExecutedForUser('', 'Lote A'),
-        throwsA(isA<SinSesionException>()),
-      );
-      expect(await cola.forOwner('12'), isEmpty);
-      await AppServices.plannings.markLotExecutedForUser('11', 'Lote A');
-      expect(
-          (await cola.forOwner('11')).single.kind, PendingKind.resultadoLote);
-    });
-
     test('un registro de otra cuenta con el mismo id no se reemplaza',
         () async {
       await entrar('tec.a', claveA);

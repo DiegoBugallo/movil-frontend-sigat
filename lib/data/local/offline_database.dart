@@ -25,6 +25,7 @@ class OfflineDatabase {
   static const pending = 'sigat.pendientes.v1';
   static const lotSummaries = 'sigat.resumen_lote.v1';
   static const visitDetails = 'sigat.detalle_visita.v1';
+  static const planningDetails = 'sigat.detalle_planificacion.v1';
   static const species = 'sigat.catalogo.especie_mosca.v1';
   static const lastSync = 'sigat.sync.ultima';
   // Solo se importa; el paquete nunca se consulta por esta clave sin dueño.

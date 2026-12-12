@@ -169,7 +169,8 @@ void main() {
     expect(enriched.features[3].geometry?['coordinates'], [-72.642, 7.362]);
   });
 
-  testWidgets('muestra fallback defensivo sin lanzar excepción fuera de móvil/web',
+  testWidgets(
+      'muestra fallback defensivo sin lanzar excepción fuera de móvil/web',
       (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {

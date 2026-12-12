@@ -112,6 +112,18 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
     }
   }
 
+  void _openReport(Planning p, PlanningLot lot) {
+    if (lot.id == null) return;
+    Navigator.of(context).pushNamed(
+      AppRoutes.planningReportResult,
+      arguments: ReportLotResultArgs(
+        planningId: p.id,
+        lotName: lot.label,
+        lotId: lot.id,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -192,6 +204,17 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                   ),
                 ],
 
+                // --- Resultados locales pendientes de confirmar ---
+                if (_esTecnico && _ctrl.hasPendingResults(p.id)) ...[
+                  const SizedBox(height: AppSpacing.lg),
+                  const AlertBanner(
+                    type: AlertType.warning,
+                    title: 'Resultados pendientes de enviar',
+                    message:
+                        'Están guardados en este teléfono. La actividad se completará cuando el servidor los confirme.',
+                  ),
+                ],
+
                 // Cada tarjeta reúne el estado, la justificación y la acción del lote.
                 if (p.target == PlanningTarget.tecnico &&
                     p.lotNames.isNotEmpty) ...[
@@ -208,7 +231,17 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                             children: [
                               Expanded(
                                   child: Text(lot.label, style: AppText.h3)),
-                              Text(lot.result.label, style: AppText.caption),
+                              Text(
+                                _ctrl.hasPendingResult(p.id, lot.syncId)
+                                    ? 'Pendiente de enviar'
+                                    : lot.result.label,
+                                style: AppText.caption.copyWith(
+                                  color:
+                                      _ctrl.hasPendingResult(p.id, lot.syncId)
+                                          ? AppColors.warningStrong
+                                          : null,
+                                ),
+                              ),
                             ],
                           ),
                           if (lot.justification?.isNotEmpty == true) ...[
@@ -216,20 +249,21 @@ class _PlanningDetailScreenState extends State<PlanningDetailScreen> {
                             Text(lot.justification!, style: AppText.bodySm),
                           ],
                           if (_esTecnico &&
+                              lot.id != null &&
+                              _ctrl.hasPendingResult(p.id, lot.syncId)) ...[
+                            const SizedBox(height: AppSpacing.md),
+                            SecondaryButton(
+                              label: 'Corregir resultado',
+                              onPressed: () => _openReport(p, lot),
+                            ),
+                          ] else if (_esTecnico &&
                               p.status == PlanningStatus.pendiente &&
                               lot.result == LotResult.pendiente &&
                               lot.id != null) ...[
                             const SizedBox(height: AppSpacing.md),
                             SecondaryButton(
                               label: 'Informar resultado',
-                              onPressed: () => Navigator.of(context).pushNamed(
-                                AppRoutes.planningReportResult,
-                                arguments: ReportLotResultArgs(
-                                  planningId: p.id,
-                                  lotName: lot.label,
-                                  lotId: lot.id,
-                                ),
-                              ),
+                              onPressed: () => _openReport(p, lot),
                             ),
                           ],
                         ],

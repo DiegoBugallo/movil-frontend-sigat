@@ -496,7 +496,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           padding: EdgeInsets.only(top: 8),
                           child: MapOfflineBanner()),
                 ),
-                if (lot != null && _mapa != null)
+                if (lot != null &&
+                    _mapa != null &&
+                    _visit.activeTraps.isNotEmpty)
                   const Padding(
                     padding: EdgeInsets.only(top: 8),
                     child: Align(

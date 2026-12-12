@@ -59,16 +59,15 @@ abstract class PlanningRepository {
 
   /// Guarda el resultado de un lote para enviarlo cuando haya conexión.
   /// Solo se usa sin red: el servidor lo aplica por la entidad `planificacion_lote`.
+  ///
+  /// [syncId] es el `plal_sync_id` que asigna el servidor al lote en el detalle de
+  /// la planificación. Es obligatorio: el teléfono nunca inventa ese identificador.
   Future<void> queueLotResult(
     String planningId, {
     required String loteId,
-    String? syncId,
+    required String syncId,
     String? lotName,
     required bool executed,
     String? justification,
   });
-
-  /// Marca como ejecutado [lotName] en todas las actividades pendientes del técnico
-  /// que lo incluyen. Lo llama la app al terminar la visita de ese lote.
-  Future<void> markLotExecutedForUser(String userId, String lotName);
 }

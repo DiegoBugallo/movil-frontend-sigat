@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/utils/canonical_json.dart';
 import '../../data/app_services.dart';
-import '../../data/local/record_owner.dart';
 import '../../data/models/lot.dart';
 import '../../data/models/reading.dart';
 import '../../data/models/trap.dart';
@@ -178,8 +177,6 @@ class VisitController extends ChangeNotifier {
     final lot = activeLot;
     if (lot == null || !canFinishLot) return false;
     await AppServices.lots.updateLotStatus(lot.id, LotStatus.visitado);
-    await AppServices.plannings
-        .markLotExecutedForUser(RecordOwner.requerido(), lot.name);
     activeLot = null;
     activeTraps = [];
     trapStates.clear();

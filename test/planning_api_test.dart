@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vigilancia_durazno/data/app_services.dart';
-import 'package:vigilancia_durazno/data/local/pending_store.dart';
 import 'package:vigilancia_durazno/data/models/planning.dart';
 import 'package:vigilancia_durazno/data/repositories/field_repositories.dart';
 import 'package:vigilancia_durazno/features/agronomist/new_planning_wizard_screen.dart';
@@ -28,7 +27,6 @@ const _rechazada = <String, dynamic>{
 /// lo dice y no finge que se guardó.
 void main() {
   late BackendDePrueba backend;
-  late PendingStore pendientes;
 
   Planning nueva({
     PlanningDoc? doc,
@@ -55,7 +53,7 @@ void main() {
         usuario: 'agro.prueba',
         nombre: 'Agrónomo Prueba',
         rol: 'AGRONOMO_SUPERVISOR');
-    pendientes = backend.conectarApp();
+    backend.conectarApp();
     AppServices.session.value = await AppServices.auth
         .login(username: 'agro.prueba', password: clave, remember: false);
   });
@@ -274,14 +272,6 @@ void main() {
     await expectLater(AppServices.plannings.create(nueva(doc: doc)),
         throwsA(isA<NotAvailableYet>()));
     expect(backend.peticiones, isNot(contains('POST /planificaciones')));
-  });
-
-  test(
-      'terminar la visita de un lote deja su resultado PENDIENTE en el teléfono',
-      () async {
-    await AppServices.plannings.markLotExecutedForUser('1', 'Lote A');
-    final cola = await pendientes.forOwner('1');
-    expect(cola.single.kind, PendingKind.resultadoLote);
   });
 
   test(

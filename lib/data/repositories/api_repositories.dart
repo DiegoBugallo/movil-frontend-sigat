@@ -1,3 +1,4 @@
+import '../../core/utils/app_log.dart';
 import '../../core/utils/canonical_json.dart';
 import '../api/api_client.dart';
 import '../api/secure_store.dart';
@@ -473,22 +474,48 @@ class ApiSyncRepository implements SyncRepository {
       kind == PendingKind.justificacion ||
       kind == PendingKind.resultadoLote;
 
-  static bool _resultadoConSyncId(PendingRecord p) =>
-      p.kind != PendingKind.resultadoLote ||
+  static bool _resultadoTieneSyncId(PendingRecord p) =>
       (p.payload['plal_sync_id'] as String?)?.isNotEmpty == true;
 
+  /// La cola pudo quedar con resultados creados por versiones anteriores sin el
+  /// `plal_sync_id` del servidor. Esos registros no se pueden enviar nunca: se
+  /// descartan antes de mostrarlos o intentar sincronizarlos, y no bloquean al resto.
+  Future<List<PendingRecord>> _pendientesOperables() async {
+    final todos = await _pendientes.forOwner(_yo);
+    final invalidos = [
+      for (final p in todos)
+        if (p.kind == PendingKind.resultadoLote && !_resultadoTieneSyncId(p)) p,
+    ];
+    if (invalidos.isNotEmpty) {
+      AppLog.error(
+        'Sync.resultadoSinSyncId',
+        'Se descartan ${invalidos.length} resultados locales sin plal_sync_id.',
+      );
+      for (final p in invalidos) {
+        await _pendientes.remove(p.id);
+      }
+    }
+    return [
+      for (final p in todos)
+        if (!invalidos.contains(p)) p,
+    ];
+  }
+
   @override
-  Future<List<SyncItem>> getPending() async => [
-        for (final p in await _pendientes.forOwner(_yo))
-          if (_esOperacion(p.kind) && _resultadoConSyncId(p))
-            SyncItem(
-              id: p.id,
-              ownerId: p.ownerId,
-              label: '${p.kind.label} · ${p.label}',
-              observedAt: p.observedAt,
-              lastError: p.lastError,
-            ),
-      ];
+  Future<List<SyncItem>> getPending() async {
+    final todos = await _pendientesOperables();
+    return [
+      for (final p in todos)
+        if (_esOperacion(p.kind))
+          SyncItem(
+            id: p.id,
+            ownerId: p.ownerId,
+            label: '${p.kind.label} · ${p.label}',
+            observedAt: p.observedAt,
+            lastError: p.lastError,
+          ),
+    ];
+  }
 
   @override
   Future<DateTime?> lastSync() async {
@@ -503,7 +530,7 @@ class ApiSyncRepository implements SyncRepository {
           'Sin conexión. Los datos siguen guardados en este teléfono.');
     }
 
-    final todos = await _pendientes.forOwner(_yo);
+    final todos = await _pendientesOperables();
     final dispId = await _dispositivo();
 
     final visitas = todos
@@ -542,8 +569,7 @@ class ApiSyncRepository implements SyncRepository {
     enviables.removeWhere((p) => !vigentes.contains(p.id));
 
     final resultados = todos
-        .where((p) =>
-            p.kind == PendingKind.resultadoLote && _resultadoConSyncId(p))
+        .where((p) => p.kind == PendingKind.resultadoLote)
         .toList()
       ..sort((a, b) => a.observedAt.compareTo(b.observedAt));
 
@@ -1061,6 +1087,9 @@ class ApiPlanningRepository implements PlanningRepository {
   final _idsLoteAsignable = <String, Set<String?>>{};
   final _lotesPorPlan = <String, List<PlanningLot>>{};
 
+  static final _uuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+      r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+
   Planning _registrarLotes(Map<String, dynamic> datos) {
     final planificacion = Planning.fromApi(datos);
     _lotesPorPlan[planificacion.id] = planificacion.assignedLots;
@@ -1260,7 +1289,7 @@ class ApiPlanningRepository implements PlanningRepository {
   Future<void> queueLotResult(
     String planningId, {
     required String loteId,
-    String? syncId,
+    required String syncId,
     String? lotName,
     required bool executed,
     String? justification,
@@ -1269,46 +1298,42 @@ class ApiPlanningRepository implements PlanningRepository {
     if (!executed && (motivo == null || motivo.isEmpty)) {
       throw const DataException('Escribe por qué no se ejecutó.');
     }
+    if (planningId.trim().isEmpty || loteId.trim().isEmpty) {
+      throw const DataException(
+          'No se reconoce el lote de esta actividad. Abre el detalle con conexión.');
+    }
+    final sync = syncId.trim();
+    if (sync.isEmpty) {
+      throw const DataException(
+          'Este lote no tiene identificador de sincronización del servidor. '
+          'Abre el detalle con conexión y vuelve a intentarlo.');
+    }
+    if (!_uuid.hasMatch(sync)) {
+      throw const DataException(
+          'El identificador de sincronización del lote no es válido. '
+          'Abre el detalle con conexión y vuelve a intentarlo.');
+    }
     final dueno = RecordOwner.requerido();
-    final effectiveSyncId = (syncId != null && syncId.isNotEmpty)
-        ? syncId
-        : CanonicalJson.generarUuidV4();
     final ahora = DateTime.now();
     final loteIdNumerico = int.tryParse(loteId);
     final nombreVisible = (lotName ?? '').trim();
     await _pendientes.put(PendingRecord(
-      id: 'plal-$effectiveSyncId',
+      id: 'plal-$sync',
       ownerId: dueno,
       kind: PendingKind.resultadoLote,
       label:
           '${nombreVisible.isNotEmpty ? nombreVisible : 'Actividad'} · ${executed ? 'ejecutada' : 'no ejecutada'}',
       observedAt: ahora,
-      lotId: loteId.isEmpty ? null : loteId,
+      lotId: loteId,
       payload: {
         'plan_id': planningId,
-        'plal_sync_id': effectiveSyncId,
+        'plal_sync_id': sync,
         'lote_id': loteIdNumerico ?? loteId,
         'lot_name': nombreVisible,
         'plal_estado': executed ? 'ejecutada' : 'no_ejecutada',
         'plal_observacion': (motivo == null || motivo.isEmpty) ? null : motivo,
         't_observacion': ahora.toUtc().toIso8601String(),
       },
-    ));
-  }
-
-  /// Se llama al terminar la visita de un lote (puede ser sin conexión): queda en el
-  /// teléfono como pendiente y viaja con la sincronización (entidad `planificacion_lote`).
-  @override
-  Future<void> markLotExecutedForUser(String userId, String lotName) async {
-    // Solo el usuario de la sesión puede dejar el resultado a su nombre.
-    final dueno = RecordOwner.exigirMismoUsuario(userId);
-    await _pendientes.put(PendingRecord(
-      id: 'plal-$dueno-$lotName-${DateTime.now().toIso8601String().substring(0, 10)}',
-      ownerId: dueno,
-      kind: PendingKind.resultadoLote,
-      label: '$lotName · ejecutado',
-      observedAt: DateTime.now(),
-      payload: {'lot_name': lotName, 'plal_estado': 'ejecutada'},
     ));
   }
 }

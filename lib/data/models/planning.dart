@@ -327,8 +327,8 @@ class Planning {
             (k, v) => MapEntry(k as String, LotResult.fromDb(v as String?))),
         lotJustifications: ((j['lot_justifications'] as Map?) ?? const {})
             .cast<String, String>(),
-        lotSyncIds: ((j['lot_sync_ids'] as Map?) ?? const {})
-            .cast<String, String>(),
+        lotSyncIds:
+            ((j['lot_sync_ids'] as Map?) ?? const {}).cast<String, String>(),
       );
 
   factory Planning.fromApi(Map<String, dynamic> j) {
